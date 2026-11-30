@@ -178,6 +178,8 @@ class _DefaultProcessRunner:
             args,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=total_timeout_s,
             check=False,
             **subprocess_kwargs(),
@@ -291,7 +293,7 @@ class RealTracerouteRunner:
             )
             return self._empty_result(target_provider, family=family)
 
-        parsed = tracert_parser.parse(stdout)
+        parsed = tracert_parser.parse(stdout or "")
         if not parsed.hops:
             logger.warning(
                 "tracert output sin hops reconocidos target=%s (resolved=%s)",

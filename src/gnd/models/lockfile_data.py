@@ -31,7 +31,9 @@ from dataclasses import dataclass
 # es el default histórico; ``ssl`` aparece en instalaciones con TLS local.
 # Cualquier otro valor se rechaza con ValueError — el caller debe decidir
 # si ignorar (lockfile de un cliente nuevo/cambiado) o alertar.
-_VALID_PROTOCOLS: frozenset[str] = frozenset({"remoting-auth-token", "ssl"})
+_VALID_PROTOCOLS: frozenset[str] = frozenset(
+    {"remoting-auth-token", "ssl", "https", "http"}
+)
 
 # Cantidad esperada de campos separados por ':' en un lockfile válido.
 # Documentado en la comunidad (Riot no publica spec oficial).

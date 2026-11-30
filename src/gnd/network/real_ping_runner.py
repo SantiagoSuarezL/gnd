@@ -419,6 +419,8 @@ class _DefaultProcessRunner:
             args,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=total_timeout_s,
             check=False,
             **subprocess_kwargs(),

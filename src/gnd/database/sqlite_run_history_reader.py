@@ -256,6 +256,16 @@ class SqliteRunHistoryReader:
                 )
                 for h in hops_data
             ]
+            if not hops:
+                hops = [
+                    TracerouteHop(
+                        hop_number=1,
+                        ip=None,
+                        hostname=None,
+                        rtt_ms=None,
+                        responded=False,
+                    )
+                ]
             out.setdefault(run_id, []).append(
                 TracerouteResult(
                     target_provider=target_provider,
@@ -273,20 +283,32 @@ class SqliteRunHistoryReader:
             return {}
         placeholders = ",".join("?" * len(run_ids))
         cur = conn.execute(
-            f"""SELECT run_id, ip, port, protocol, detected_via, process_name
+            f"""SELECT run_id, ip, port, protocol, detected_via, process_name,
+                       precision_tier, region_tag
                  FROM active_game_servers
                 WHERE run_id IN ({placeholders})""",  # noqa: S608
             run_ids,
         )
         out: dict[str, ActiveGameServerInfo] = {}
         for row in cur.fetchall():
-            run_id, ip, port, protocol, detected_via, process_name = row
+            (
+                run_id,
+                ip,
+                port,
+                protocol,
+                detected_via,
+                process_name,
+                precision_tier,
+                region_tag,
+            ) = row
             out[run_id] = ActiveGameServerInfo(
                 ip=ip,
                 port=port,
                 protocol=protocol,
                 detected_via=detected_via,
                 process_name=process_name,
+                precision_tier=precision_tier or "proxy_login",
+                region_tag=region_tag,
             )
         return out
 

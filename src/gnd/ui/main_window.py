@@ -24,6 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from gnd.application.live_match_monitor import LiveMatchMonitor, LiveMatchStatus
 from gnd.application.run_full_diagnostics import (
     DiagnosticParams,
     DiagnosticTargets,
@@ -137,6 +138,7 @@ class MainWindow:
         speed_test_controller: SpeedTestController | None = None,
         speed_test_comparison: SpeedTestComparisonUseCase | None = None,
         speed_test_settings: SpeedTestSettings | None = None,
+        live_match_monitor: LiveMatchMonitor | None = None,
     ) -> None:
         self._use_case = use_case
         self._targets = targets
@@ -181,6 +183,8 @@ class MainWindow:
         self._speed_test_comparison = speed_test_comparison
         self._speed_test_settings = speed_test_settings
         self._last_speed_test_result: SpeedTestComparisonResult | None = None
+        # Fase 15.5: monitor en vivo. None = feature desactivada (sin wiring).
+        self._live_match_monitor = live_match_monitor
         self._controller = DiagnosticsController(
             use_case=use_case,
             targets=targets,
@@ -283,6 +287,19 @@ class MainWindow:
         self._status_label = ttk.Label(top, text="Listo.", foreground=_FG_DIM)
         self._status_label.pack(side="right", padx=(0, 16))
 
+        # Fase 15.5: indicador de monitoreo en vivo (Partida en curso).
+        # Disabled si no hay monitor inyectado (backwards-compat/tests).
+        self._live_status_label = ttk.Label(top, text="Live: idle", foreground=_FG_DIM)
+        self._live_status_label.pack(side="left", padx=(12, 0))
+
+        self._live_toggle_button = ttk.Button(
+            top,
+            text="Start Live Monitor",
+            command=self._on_click_live_toggle,
+            state="normal" if self._live_match_monitor is not None else "disabled",
+        )
+        self._live_toggle_button.pack(side="left", padx=(8, 0))
+
         # Notebook con las 5 secciones + Charts + WARP Comparison
         nb = ttk.Notebook(self._root)
         nb.pack(side="top", fill="both", expand=True, padx=8, pady=8)
@@ -347,6 +364,59 @@ class MainWindow:
     def _on_error(self, msg: str) -> None:
         self._root.after(0, lambda: self._apply_error(msg))
 
+    # --- Fase 15.5: monitoreo en vivo ---
+    def _on_click_live_toggle(self) -> None:
+        mon = self._live_match_monitor
+        if mon is None:
+            return
+        if mon.is_running:
+            mon.stop()
+            self._live_toggle_button.configure(text="Start Live Monitor")
+            self._live_status_label.configure(text="Live: stopped", foreground=_FG_DIM)
+        else:
+            mon.start()
+            self._live_toggle_button.configure(text="Stop Live Monitor")
+            self._poll_live_status()
+
+    def _poll_live_status(self) -> None:
+        mon = self._live_match_monitor
+        if mon is None or not mon.is_running:
+            return
+        try:
+            status = mon.status
+            text = self._format_live_status(status)
+            self._live_status_label.configure(text=text)
+            if status.state == "finished":
+                self._live_toggle_button.configure(text="Start Live Monitor")
+                return  # detener polling; monitor ya terminó
+        except Exception:  # noqa: BLE001
+            logger.exception("Falla leyendo status del live monitor")
+            return
+        self._root.after(1000, self._poll_live_status)
+
+    @staticmethod
+    def _format_live_status(status: LiveMatchStatus) -> str:
+        if status.state == "idle":
+            return "Live: idle (esperando partida)"
+        if status.state == "monitoring":
+            lat = status.last_latency_ms
+            lat_txt = f"{lat:.0f} ms" if lat is not None else "--"
+            return (
+                f"Live: {lat_txt} · {status.samples} muestras · "
+                f"{status.spikes} picos"
+            )
+        if status.state == "disconnected":
+            return (
+                f"Live: SIN CONECTIVIDAD · {status.samples} muestras · "
+                f"{status.spikes} picos"
+            )
+        if status.state == "finished":
+            return (
+                f"Live: finalizado · {status.samples} muestras · "
+                f"{status.spikes} picos"
+            )
+        return f"Live: {status.state}"
+
     # --- Aplicacion de resultados en el main loop ---
 
     def _apply_run(self, run: DiagnosticRun) -> None:
@@ -400,6 +470,20 @@ class MainWindow:
         self._run_button.configure(state="normal")
         ts = datetime.now().strftime("%H:%M:%S")
         self._status_label.configure(text=f"Listo (últ. corrida: {ts}).")
+
+        # Fase 15.5: arranca el monitor en vivo automáticamente tras un run
+        # (si está inyectado). El monitor auto-detecta la partida vía LCU;
+        # si ya está corriendo, no se duplica (guard interno).
+        if (
+            self._live_match_monitor is not None
+            and not self._live_match_monitor.is_running
+        ):
+            try:
+                self._live_match_monitor.start()
+                self._live_toggle_button.configure(text="Stop Live Monitor")
+                self._poll_live_status()
+            except Exception:  # noqa: BLE001 — EP §1.2
+                logger.exception("Falla arrancando live monitor tras run")
 
         # Fase 12b.2: notificación de escritorio (toast) al terminar el run.
         # El filtrado (enabled/notify_only_on_issues) vive en `notify_settings`,
@@ -702,6 +786,11 @@ class MainWindow:
                 self._report_scheduler.stop()
             except Exception:  # noqa: BLE001
                 logger.exception("Falla deteniendo scheduler de reportes")
+        if self._live_match_monitor is not None:
+            try:
+                self._live_match_monitor.stop()
+            except Exception:  # noqa: BLE001
+                logger.exception("Falla deteniendo live monitor")
         self._root.destroy()
 
     def run(self) -> None:
@@ -717,6 +806,18 @@ class MainWindow:
                 )
             except Exception:  # noqa: BLE001 — EP §1.2: la UI arranca igual
                 logger.exception("Falla arrancando scheduler de reportes (UI continúa)")
+
+        if self._live_match_monitor is not None:
+            try:
+                self._live_match_monitor.start()
+                self._live_toggle_button.configure(text="Stop Live Monitor")
+                self._poll_live_status()
+                logger.info(
+                    "Live monitor arrancado por MainWindow",
+                    extra={"event": "live_match.start"},
+                )
+            except Exception:  # noqa: BLE001 — EP §1.2: la UI arranca igual
+                logger.exception("Falla arrancando live monitor (UI continúa)")
 
         # Hook de cierre: detener el scheduler (cancela timer daemon)
         # antes de destruir el root tkinter. Sin esto, el hilo daemon

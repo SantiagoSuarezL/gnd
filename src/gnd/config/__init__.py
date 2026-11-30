@@ -71,6 +71,69 @@ class GameDetection(BaseModel):
     active_game: str = "league_of_legends"
 
 
+class LiveMatch(BaseModel):
+    """Configuracion del Live Match Monitor (Fase 15).
+
+    `enabled=False` por default (YAGNI, Regla 9.5) — opt-in via
+    `GND_LIVE_MATCH__ENABLED=true`. El monitor corre en un thread daemon
+    y no bloquea la UI.
+
+    `poll_interval_seconds`: cada cuanto se consulta el LCU gameflow para
+    detectar inicio/fin de partida (default 5s).
+
+    `ping_interval_seconds`: cada cuanto se pinea el server real durante
+    la partida (default 2s).
+
+    `spike_threshold_ms`: latencia por encima de la cual se considera pico
+    (default 150ms).
+
+    `spike_min_samples`: muestras consecutivas sobre el umbral para
+    disparar una alerta (default 2).
+
+    `alert_cooldown_seconds`: cooldown entre alertas (default 30s).
+
+    `sound_alert`: si True, emite sonido en cada pico (winsound).
+
+    `record_timeline`: si True, escribe timeline JSONL de alta resolucion
+    (Fase 15.4, pendiente).
+    """
+
+    enabled: bool = False
+    poll_interval_seconds: float = 5.0
+    ping_interval_seconds: float = 2.0
+    spike_threshold_ms: float = 150.0
+    spike_min_samples: int = 2
+    alert_cooldown_seconds: float = 30.0
+    sound_alert: bool = True
+    record_timeline: bool = False
+
+
+class Lcu(BaseModel):
+    """Configuracion de la deteccion de IP real del server de partida
+    via lockfile + LCU (Fase 14).
+
+    enabled=False por default (YAGNI/opt-in, Regla 9.5). Si se habilita,
+    GND intenta leer el lockfile del cliente de LoL y consultar la LCU
+    API para obtener la IP real del server de partida (tier exact_ip).
+    Si LoL no esta corriendo o el LCU no responde, degrada al path
+    historico (inspector UDP) sin crashear (EP parrafo 1.2).
+
+    lockfile_paths: lista de paths a probar (con expansion de env vars).
+    Si vacia, se usan los defaults del adapter + discovery por proceso.
+
+    process_names: nombres de proceso LCU a buscar para discovery
+    (default LeagueClientUx.exe / RiotClientServices.exe). Si vacio, se
+    reusa game_detection.lcu_process_names.
+
+    timeout_seconds: timeout de la consulta HTTP a la LCU (default 2s).
+    """
+
+    enabled: bool = False
+    lockfile_paths: list[str] = Field(default_factory=list)
+    process_names: list[str] = Field(default_factory=list)
+    timeout_seconds: float = 2.0
+
+
 class Thresholds(BaseModel):
     packet_loss_warning_pct: float = 1.0
     packet_loss_critical_pct: float = 3.0
@@ -310,6 +373,8 @@ class GndSettings(BaseSettings):
     targets: Targets = Targets()
     probes: Probes = Probes()
     game_detection: GameDetection = GameDetection()
+    lcu: Lcu = Lcu()
+    live_match: LiveMatch = LiveMatch()
     thresholds: Thresholds = Thresholds()
     database: Database = Database()
     logging: Logging = Logging()

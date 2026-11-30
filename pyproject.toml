@@ -296,4 +296,19 @@ ignore_names = [
       "has_active_game_server",
       "precision_tier",
       "region_tag",
+      # --- Fase 14/15: adapters y monitor no cableados todavia a UI/wiring
+      # (composition_root los instancia condicionalmente; vulture no resuelve).
+      # LiveMatchMonitor se consumira en Fase 15.5 (UI). record_timeline y
+      # live_match config se consumiran en 15.4/15.5. last_latency_ms es
+      # campo de LiveMatchStatus (dataclass) accedido via instancia. ---
+      "LiveMatchMonitor",
+      "last_latency_ms",
+      "record_timeline",
+      "live_match",
+      # Fase 15.4/15.5: port + Fake + adapter + builder (vulture no resuelve
+      # tests/ ni el wiring condicional de __main__).
+      "LiveMatchSessionRepository",
+      "FakeLiveMatchSessionRepository",
+      "list_recent",
+      "build_live_match_monitor",
   ]

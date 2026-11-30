@@ -32,7 +32,7 @@ from gnd.models.dns_measurement import DnsOutcome, DnsResolution
 from gnd.models.historical_baseline import HistoricalBaseline
 from gnd.models.network_interface import NetworkInterfaceSnapshot
 from gnd.models.probe_result import ProbeOutcomeKind, ProbeResult
-from gnd.models.traceroute import TracerouteResult
+from gnd.models.traceroute import TracerouteHop, TracerouteResult
 from gnd.recommendations.engine import evaluate_recommendation
 
 logger = logging.getLogger(__name__)
@@ -462,6 +462,8 @@ class RunFullDiagnostics:
         gs_extra: dict[str, object] = {}
         if active_game_server is not None:
             gs_extra["game_server_ip"] = active_game_server.ip
+            gs_extra["precision_tier"] = active_game_server.precision_tier
+            gs_extra["region_tag"] = active_game_server.region_tag
         log.info(
             "stage.finish detect_game_server",
             extra={
@@ -929,7 +931,15 @@ class RunFullDiagnostics:
                 )
                 results[idx] = TracerouteResult(
                     target_provider=target_provider,
-                    hops=[],
+                    hops=[
+                        TracerouteHop(
+                            hop_number=1,
+                            ip=None,
+                            hostname=None,
+                            rtt_ms=None,
+                            responded=False,
+                        )
+                    ],
                     culprit_hop_index=None,
                     family=family,
                 )

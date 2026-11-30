@@ -288,13 +288,13 @@ class TestAtomicity:
 # --------------------------------------------------------------------------- #
 
 
-def test_schema_version_es_3():
+def test_schema_version_es_5():
     conn = sqlite3.connect(":memory:")
     ensure_schema(conn)
     cur = conn.execute("SELECT MAX(version) FROM schema_version")
     v = cur.fetchone()[0]
     assert v == SCHEMA_VERSION
-    assert SCHEMA_VERSION == 3
+    assert SCHEMA_VERSION == 5
 
 
 def test_tablas_v1_no_se_rompen_con_v3():

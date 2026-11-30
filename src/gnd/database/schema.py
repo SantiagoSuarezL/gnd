@@ -52,7 +52,9 @@ CREATE TABLE IF NOT EXISTS active_game_servers (
     port INTEGER NOT NULL,
     protocol TEXT NOT NULL,
     detected_via TEXT NOT NULL,
-    process_name TEXT NOT NULL
+    process_name TEXT NOT NULL,
+    precision_tier TEXT NOT NULL DEFAULT 'proxy_login',
+    region_tag TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_probe_provider_time
@@ -122,9 +124,28 @@ CREATE TABLE IF NOT EXISTS interface_snapshots (
 );
 CREATE INDEX IF NOT EXISTS idx_interface_snapshots_run
     ON interface_snapshots(run_id);
+
+-- Fase 15.4: resumenes de sesiones de monitoreo en vivo (Live Match Monitor).
+-- Tabla nueva (Schema v5 retro-compat: solo ANADIR, Protocolo 19).
+CREATE TABLE IF NOT EXISTS live_match_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    game_server_ip TEXT NOT NULL,
+    precision_tier TEXT,
+    region_tag TEXT,
+    started_at TEXT NOT NULL,
+    ended_at TEXT NOT NULL,
+    samples_count INTEGER NOT NULL,
+    spikes_count INTEGER NOT NULL,
+    latency_min_ms REAL,
+    latency_max_ms REAL,
+    latency_avg_ms REAL,
+    jitter_avg_ms REAL
+);
+CREATE INDEX IF NOT EXISTS idx_live_match_sessions_started
+    ON live_match_sessions(started_at);
 """
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 5
 
 
 def _has_column(conn, table: str, column: str) -> bool:
@@ -169,12 +190,32 @@ def _migrate_v2_to_v3(conn) -> None:
         )
 
 
+def _migrate_v3_to_v4(conn) -> None:
+    """Migracion v3 -> v4: anade precision_tier y region_tag a
+    active_game_servers (Fase 14.0e).
+
+    Retro-compat: precision_tier default proxy_login (tier historico);
+    region_tag nullable (None si no se detecto). ALTER TABLE ADD COLUMN
+    es idempotente via PRAGMA table_info.
+    """
+    if not _has_column(conn, "active_game_servers", "precision_tier"):
+        conn.execute(
+            "ALTER TABLE active_game_servers "
+            "ADD COLUMN precision_tier TEXT NOT NULL DEFAULT 'proxy_login'"
+        )
+    if not _has_column(conn, "active_game_servers", "region_tag"):
+        conn.execute("ALTER TABLE active_game_servers ADD COLUMN region_tag TEXT")
+
+
 def ensure_schema(conn) -> None:
     """Crea las tablas si no existen y aplica migraciones pendientes."""
     conn.executescript(SCHEMA_SQL)
     # Migracion v2 -> v3: columnas `family` en probe_results y
     # traceroute_results. Idempotente (PRAGMA table_info check).
     _migrate_v2_to_v3(conn)
+    # Migracion v3 -> v4: columnas precision_tier/region_tag en
+    # active_game_servers (Fase 14.0e). Idempotente.
+    _migrate_v3_to_v4(conn)
     cur = conn.execute("SELECT MAX(version) FROM schema_version")
     row = cur.fetchone()
     current_version = row[0] if row[0] is not None else 0

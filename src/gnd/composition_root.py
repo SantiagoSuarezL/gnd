@@ -14,7 +14,12 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+from gnd.application.live_match_monitor import (
+    LiveMatchConfig,
+    LiveMatchMonitor,
+)
 from gnd.application.run_full_diagnostics import (
     DiagnosticParams,
     DiagnosticTargets,
@@ -25,6 +30,9 @@ from gnd.application.warp_comparison import WarpComparisonUseCase
 from gnd.config import get_settings
 from gnd.database.sqlite_connection_factory import SqliteConnectionFactory
 from gnd.database.sqlite_diagnostics_repository import SqliteDiagnosticsRepository
+from gnd.database.sqlite_live_match_session_repository import (
+    SqliteLiveMatchSessionRepository,
+)
 from gnd.database.sqlite_run_history_reader import SqliteRunHistoryReader
 from gnd.diagnostics.games.league_of_legends import LeagueOfLegendsModule
 from gnd.diagnostics.games.valorant import ValorantModule
@@ -32,12 +40,21 @@ from gnd.diagnostics.riot.active_game_server_detector import (
     ActiveGameServerDetector,
 )
 from gnd.domain.ports.connection_inspector import ConnectionInspector
+
+if TYPE_CHECKING:
+    from gnd.domain.ports.lcu_client import LcuClient
+    from gnd.domain.ports.lockfile_reader import LockfileReader
 from gnd.domain.ports.game_diagnostics_module import GameDiagnosticsModule
+from gnd.domain.ports.live_match_session_repository import (
+    LiveMatchSessionRepository,
+)
 from gnd.domain.ports.notifier import DesktopNotifier
 from gnd.domain.ports.run_history_reader import RunHistoryReader
 from gnd.domain.ports.speed_test_controller import SpeedTestController
 from gnd.domain.ports.warp_controller import WarpController
 from gnd.models.report_config import ReportConfig, ReportPeriod
+from gnd.network.lcu_client_http import RealLcuClient
+from gnd.network.lockfile_discovery import RealLockfileReader
 from gnd.network.real_dns_resolver import RealDnsResolver
 from gnd.network.real_network_interface_inspector import (
     RealNetworkInterfaceInspector,
@@ -88,6 +105,55 @@ def build_series_source() -> SqliteSeriesDataSource:
     db_path = _resolve_db_path(settings.database.path)
     db_factory = SqliteConnectionFactory(db_path)
     return SqliteSeriesDataSource(db_factory)
+
+
+def build_live_match_session_repository() -> LiveMatchSessionRepository:
+    """Construye el repositorio de sesiones de monitoreo en vivo (Fase 15.4)."""
+    settings = get_settings()
+    db_path = _resolve_db_path(settings.database.path)
+    db_factory = SqliteConnectionFactory(db_path)
+    return SqliteLiveMatchSessionRepository(db_factory)
+
+
+def build_live_match_monitor() -> LiveMatchMonitor | None:
+    """Construye el LiveMatchMonitor (Fase 15.5), o None si no aplica.
+
+    Requiere LCU/lockfile (settings.lcu.enabled y juego LoL) para poder
+    detectar la partida. Si no está disponible, devuelve None y la UI
+    deshabilita el toggle (backwards-compat).
+    """
+    settings = get_settings()
+    if not (
+        settings.lcu.enabled
+        and settings.game_detection.active_game.lower().strip() == "league_of_legends"
+    ):
+        return None
+    process_names = (
+        settings.lcu.process_names or settings.game_detection.lcu_process_names
+    )
+    lockfile_reader = RealLockfileReader(
+        candidate_paths=settings.lcu.lockfile_paths,
+        process_names=process_names,
+    )
+    lcu_client = RealLcuClient(timeout_s=settings.lcu.timeout_seconds)
+    repository = build_live_match_session_repository()
+    cfg = LiveMatchConfig(
+        poll_interval_seconds=float(settings.live_match.poll_interval_seconds),
+        ping_interval_seconds=float(settings.live_match.ping_interval_seconds),
+        spike_threshold_ms=float(settings.live_match.spike_threshold_ms),
+        spike_min_samples=int(settings.live_match.spike_min_samples),
+        alert_cooldown_seconds=float(settings.live_match.alert_cooldown_seconds),
+        sound_alert=bool(settings.live_match.sound_alert),
+        record_timeline=bool(settings.live_match.record_timeline),
+        logs_dir=settings.logging.logs_dir,
+    )
+    return LiveMatchMonitor(
+        lockfile_reader=lockfile_reader,
+        lcu_client=lcu_client,
+        ping_runner=RealPingRunner(),
+        repository=repository,
+        config=cfg,
+    )
 
 
 def build_notifier() -> DesktopNotifier:
@@ -259,6 +325,9 @@ def build_speed_test_comparison(
 
 def build_game_module(
     connection_inspector: ConnectionInspector,
+    *,
+    lockfile_reader: LockfileReader | None = None,
+    lcu_client: LcuClient | None = None,
 ) -> GameDiagnosticsModule:
     """Construye el ``GameDiagnosticsModule`` según config.
 
@@ -290,7 +359,11 @@ def build_game_module(
     settings = get_settings()
     active = settings.game_detection.active_game.lower().strip()
     if active == "league_of_legends":
-        return LeagueOfLegendsModule(connection_inspector=connection_inspector)
+        return LeagueOfLegendsModule(
+            connection_inspector=connection_inspector,
+            lockfile_reader=lockfile_reader,
+            lcu_client=lcu_client,
+        )
     if active == "valorant":
         return ValorantModule(connection_inspector=connection_inspector)
     msg = (
@@ -368,14 +441,30 @@ def build_run_full_diagnostics() -> (
         jump_threshold_ms=settings.thresholds.hop_jump_threshold_ms,
     )
     connection_inspector = ActiveGameServerDetector()
-    # Fase 13.2b: módulo de juego activo. Construido según
-    # settings.game_detection.active_game (default "league_of_legends",
-    # backwards-compat total). El módulo reusa el connection_inspector
-    # para detect_active_server() (LoL delega al ActiveGameServerDetector
-    # con su lógica anti-telemetría y process_names del config). Si config
-    # trae un valor no reconocido, build_game_module lanza fail-fast
-    # (config estática corrupta, no runtime de red).
-    game_module = build_game_module(connection_inspector)
+    # Fase 14.0e: adapters de lockfile/LCU (opt-in via settings.lcu.enabled).
+    # Si la feature está off o el juego no es LoL, quedan en None y el
+    # módulo cae al path histórico (inspector UDP). Si está on, se construyen
+    # siempre (baratos, stateless) y el módulo intenta el tier exact_ip.
+    lockfile_reader = None
+    lcu_client = None
+    if (
+        settings.lcu.enabled
+        and settings.game_detection.active_game.lower().strip() == "league_of_legends"
+    ):
+        process_names = (
+            settings.lcu.process_names or settings.game_detection.lcu_process_names
+        )
+        lockfile_reader = RealLockfileReader(
+            candidate_paths=settings.lcu.lockfile_paths,
+            process_names=process_names,
+        )
+        lcu_client = RealLcuClient(timeout_s=settings.lcu.timeout_seconds)
+    # Fase 13.2b + 14.0e: módulo de juego activo.
+    game_module = build_game_module(
+        connection_inspector,
+        lockfile_reader=lockfile_reader,
+        lcu_client=lcu_client,
+    )
     # Fase 12a.2: DnsResolver real, siempre construido (aun con
     # dns.enabled=False — el use case decide si la etapa corre). El
     # resolver es stateless y barato; crearlo siempre simplifica DI y

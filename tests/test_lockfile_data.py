@@ -95,7 +95,7 @@ class TestLockfileDataInvariante:
                 pid=1,
                 port=1,
                 password="x",
-                protocol="http",  # no esta en _VALID_PROTOCOLS
+                protocol="ftp",  # no esta en _VALID_PROTOCOLS
             )
 
     def test_protocol_remoting_auth_token_aceptado(self) -> None:

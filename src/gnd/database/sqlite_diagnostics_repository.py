@@ -132,8 +132,9 @@ class SqliteDiagnosticsRepository:
             ags = run.active_game_server
             conn.execute(
                 """INSERT INTO active_game_servers
-                   (run_id, ip, port, protocol, detected_via, process_name)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
+                   (run_id, ip, port, protocol, detected_via, process_name,
+                    precision_tier, region_tag)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     run.run_id,
                     ags.ip,
@@ -141,6 +142,8 @@ class SqliteDiagnosticsRepository:
                     ags.protocol,
                     ags.detected_via,
                     ags.process_name,
+                    ags.precision_tier,
+                    ags.region_tag,
                 ),
             )
 

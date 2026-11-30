@@ -23,8 +23,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from gnd.diagnostics.games.league_of_legends import LeagueOfLegendsModule
+from gnd.domain.fakes.fake_lcu_client import FakeLcuClient
+from gnd.domain.fakes.fake_lockfile_reader import FakeLockfileReader
 from gnd.models.active_game_server import ActiveGameServerInfo
 from gnd.models.game_endpoint import GameEndpoint
+from gnd.models.gameflow_session import GameflowSession
+from gnd.models.lockfile_data import LockfileData
 
 # ---------------------------------------------------------------------------
 # Dobles de test: settings + inspector fake por duck typing
@@ -237,5 +241,126 @@ class TestConfigResilience:
 
     def test_detect_active_server_corta_circuito_antes_de_settings(self) -> None:
         # Cubre el path donde inspector es None: no necesita settings.
+        module = LeagueOfLegendsModule(connection_inspector=None)
+        assert module.detect_active_server() is None
+
+
+# ---------------------------------------------------------------------------
+# Cascada exact_ip (Fase 14.0d)
+# ---------------------------------------------------------------------------
+
+
+def _lockfile() -> LockfileData:
+    return LockfileData(
+        process_name="LeagueClient",
+        pid=4242,
+        port=51234,
+        password="secret",
+        protocol="remoting-auth-token",
+    )
+
+
+def _session_active() -> GameflowSession:
+    return GameflowSession(
+        phase="InProgress",
+        region_tag="LA1",
+        server_ip="203.0.113.9",
+        server_port=5100,
+    )
+
+
+class TestExactIpCascade:
+    def test_exact_ip_cuando_lockfile_y_lcu_disponibles(self) -> None:
+        lf_reader = FakeLockfileReader()
+        lf_reader.set_result(_lockfile())
+        lcu = FakeLcuClient()
+        lcu.set_result(_session_active())
+        inspector = _FakeInspector(result=_make_info())
+
+        module = LeagueOfLegendsModule(
+            connection_inspector=inspector,
+            lockfile_reader=lf_reader,
+            lcu_client=lcu,
+            settings=_FakeSettings(),
+        )
+        result = module.detect_active_server()
+        assert result is not None
+        assert result.precision_tier == "exact_ip"
+        assert result.ip == "203.0.113.9"
+        assert result.port == 5100
+        assert result.detected_via == "lcu_gameflow"
+        assert result.region_tag == "LA1"
+        # El inspector UDP NO se consultó (exact_ip ganó).
+        assert inspector.calls == []
+        assert lf_reader.read_calls == 1
+        assert len(lcu.get_session_calls) == 1
+
+    def test_cae_al_inspector_si_no_hay_lockfile(self) -> None:
+        lf_reader = FakeLockfileReader()  # default None
+        lcu = FakeLcuClient()
+        inspector = _FakeInspector(result=_make_info())
+
+        module = LeagueOfLegendsModule(
+            connection_inspector=inspector,
+            lockfile_reader=lf_reader,
+            lcu_client=lcu,
+            settings=_FakeSettings(),
+        )
+        result = module.detect_active_server()
+        assert result is not None
+        assert result.precision_tier == "proxy_login"
+        assert inspector.calls == [{"League of Legends.exe"}]
+        # LCU no se consultó porque no hubo lockfile.
+        assert lcu.get_session_calls == []
+
+    def test_cae_al_inspector_si_lcu_devuelve_none(self) -> None:
+        lf_reader = FakeLockfileReader()
+        lf_reader.set_result(_lockfile())
+        lcu = FakeLcuClient()  # default None
+        inspector = _FakeInspector(result=_make_info())
+
+        module = LeagueOfLegendsModule(
+            connection_inspector=inspector,
+            lockfile_reader=lf_reader,
+            lcu_client=lcu,
+            settings=_FakeSettings(),
+        )
+        result = module.detect_active_server()
+        assert result is not None
+        assert result.precision_tier == "proxy_login"
+        assert inspector.calls == [{"League of Legends.exe"}]
+
+    def test_cae_al_inspector_si_sesion_sin_server(self) -> None:
+        lf_reader = FakeLockfileReader()
+        lf_reader.set_result(_lockfile())
+        lcu = FakeLcuClient()
+        lcu.set_result(
+            GameflowSession(
+                phase="Lobby", region_tag="LA1", server_ip=None, server_port=None
+            )
+        )
+        inspector = _FakeInspector(result=_make_info())
+
+        module = LeagueOfLegendsModule(
+            connection_inspector=inspector,
+            lockfile_reader=lf_reader,
+            lcu_client=lcu,
+            settings=_FakeSettings(),
+        )
+        result = module.detect_active_server()
+        assert result is not None
+        assert result.precision_tier == "proxy_login"
+
+    def test_sin_adapters_usa_inspector(self) -> None:
+        inspector = _FakeInspector(result=_make_info())
+        module = LeagueOfLegendsModule(
+            connection_inspector=inspector, settings=_FakeSettings()
+        )
+        result = module.detect_active_server()
+        assert result is not None
+        assert result.precision_tier == "proxy_login"
+        assert inspector.calls == [{"League of Legends.exe"}]
+
+    def test_sin_inspector_y_sin_exact_devuelve_none(self) -> None:
         module = LeagueOfLegendsModule(connection_inspector=None)
         assert module.detect_active_server() is None
