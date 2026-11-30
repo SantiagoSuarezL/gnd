@@ -640,6 +640,180 @@ priorice, siguiendo el mismo formato (objetivo + DoD + dependencias + choques).
 
 ---
 
+## Fase 14 — Precisión de medición para LoL: IP real del server de partida vía lockfile + LCU
+
+**Objetivo:** completar la detección de IP real del servidor de partida activo
+para League of Legends usando el lockfile del cliente y la LCU API
+(`gameflowSession.serverIp`), de modo que los ms medidos correspondan al server
+real de partida y no al proxy `riot_public`. Es prerequisito para cualquier
+monitoreo en vivo (Fase 15).
+
+**Contexto:** Fase 14.0a ya entregó VOs (`GameflowSession`, `LockfileData`),
+Protocols (`LockfileReader`, `LcuClient`) y Fakes. La investigación previa
+(Regla 14.0a.1) determinó que el tier `regional_edge` (hostname regional → IP)
+solo resuelve Riot-direct en NA1/EUW1; el resto es Cloudflare-anycast o
+NXDOMAIN. Por eso el alcance se reduce al tier `exact_ip` (IP cruda del LCU),
+que funciona en todas las regiones.
+
+**Sub-fases (en orden estricto):**
+
+#### 14.0b — Adapter real `network/lockfile_discovery.py`
+- Búsqueda de path configurable (config `lcu.lockfile_paths` con defaults por
+  región/SO) + parseo defensivo del lockfile (`name:pid:port:password:protocol`).
+- Degrada silenciosamente con log si LoL no está corriendo o el lockfile no
+  existe (`event="lockfile.skip"`).
+- Import diferido de `psutil`/`pathlib` (Regla 8 / Protocolo 8).
+- DoD: adapter devuelve `LockfileData` cuando LoL corre, `None` + log cuando no;
+  tests con fixtures de lockfile reales y paths inexistentes.
+
+#### 14.0c — Adapter real `network/lcu_client_http.py`
+- `urllib.request` stdlib (sin `requests` dep), Basic auth `riot:PASSWORD`,
+  `verify=False` self-signed, timeout 2s, parseo JSON defensivo.
+- Endpoint: `GET https://127.0.0.1:{port}/lol-gameflow/v1/session`.
+- DoD: devuelve `GameflowSession` con `serverIp`/`phase` cuando hay partida;
+  `None` + log en timeout/404/JSON inválido; no propaga excepción (EP §1.2).
+
+#### 14.0d — Integración en `LeagueOfLegendsModule.detect_active_server`
+- Cascada: lockfile → LCU → si `serverIp` presente → tier `exact_ip`, sino
+  fallback al inspector actual (UDP) con tier `proxy_login`.
+- Log eventos estructurados (`game_server.detect` con `precision_tier`,
+  `region_tag`, `source`).
+- DoD: con partida real devuelve `ActiveGameServerInfo(precision_tier="exact_ip")`;
+  sin partida, fallback existente sin error.
+
+#### 14.0e — DB schema v4 + config + wiring
+- ALTER TABLE `active_game_servers` ADD COLUMN `precision_tier`/`region_tag`
+  (idempotente vía PRAGMA, Regla 39).
+- `config.lcu_*` opt-in (paths, timeout, enabled default False).
+- `composition_root.build_game_module` extendido para inyectar adapters.
+- DoD: migración idempotente; config fail-fast si valor inválido; tests de
+  round-trip con nuevas columnas.
+
+#### 14.0f — Integración en `RunFullDiagnostics`
+- Specs de probe Riot dinámicas por `precision_tier`; provider sigue siendo
+  `riot_game_server` (no rompe baselines).
+- UI muestra el tier y una explicación honesta en el motor de recomendación.
+- DoD: run completo con partida activa usa la IP real; sin partida, comportamiento
+  actual intacto; baselines históricos no se contaminan.
+
+#### 14.0g — Documentación
+- `TECHNICAL_SPEC.md` §2.2 v2 + `ARCHITECTURE.md` actualizados; Regla 14.0a.1
+  final en `lessons_learned.md`.
+
+#### 14.0h — Validación in-vivo (no bloqueante para cerrar 14.0)
+- LoL corriendo con partida activa → confirmar `gameClient.serverIp` aparece y
+  el tier `exact_ip` despacha un ping correcto. Revisitar pregunta 4 del plan
+  (TCP SYN a 443 sobre game server UDP) con evidencia empírica.
+
+**Dependencias nuevas:** ninguna (stdlib `urllib`, `json`, `pathlib` + `psutil`
+ya presente).
+
+**Choque con protocolos:** Protocolo 19 (schema v4 solo ADD COLUMN), Protocolo 6
+(DI por constructor, nuevos kwargs con default None), Protocolo 8 (imports
+diferidos), EP §1.2 (degradación silenciosa).
+
+**Definition of Done (fase):** con partida real de LoL activa, GND mide latencia
+contra la IP real del server y el run log registra `precision_tier=exact_ip`;
+sin partida, comportamiento v1 intacto; suite verde; ruff+black+vulture limpio.
+
+---
+
+## Fase 15 — Live Match Monitor (monitoreo en vivo durante la partida)
+
+**Objetivo:** mientras hay una partida en curso, monitorear en tiempo real la
+latencia al server real (Fase 14) y detectar picos transitorios (subidas de
+400ms que se normalizan), alertando al usuario para que decida si seguir
+jugando o dejarlo por ese día. Alcance "Básico" (sin overlay ni correlación con
+recursos locales).
+
+**Sub-fases:**
+
+#### 15.1 — Detección de inicio/fin de partida
+- Nuevo caso de uso `LiveMatchMonitor` (application) que consulta LCU gameflow
+  phase periódicamente (polling configurable, default 5s).
+- Estados: `idle` → `in_progress` (inicio) → `finished` (fin).
+- Emite eventos estructurados (`live_match.start`, `live_match.finish`).
+- DoD: detecta transición a `InProgress` y a `Finished`/`EndOfGame` sin
+  falsos positivos; tests con FakeLcuClient programable.
+
+#### 15.2 — Ping continuo durante la partida
+- Loop en thread daemon: ping al game server real cada N segundos
+  (config `live_match.ping_interval_seconds`, default 2).
+- Reusa `RealPingRunner` (o un proceso `ping -t` parseado en streaming para
+  reducir overhead — decisión técnica al kickoff).
+- Mantiene ventana rolling de últimos M minutos (config
+  `live_match.rolling_window_minutes`, default 5).
+- DoD: loop corre mientras la partida está activa y se detiene al terminar;
+  no bloquea la UI (thread daemon + callback vía queue, patrón `controller.py`).
+
+#### 15.3 — Detección de picos y alertas
+- Pico = latencia > `spike_threshold_ms` (default 150) O > 2x baseline del
+  server, durante al menos `spike_min_duration_s` (default 2s).
+- Cooldown entre alertas (`alert_cooldown_s`, default 30s) para no spamear.
+- Alertas: notificación toast (plyer) + sonido (`winsound`, stdlib) + log
+  estructurado (`live_match.spike` con latencia, duración, timestamp).
+- DoD: picos sintéticos disparan exactamente una alerta por cooldown;
+  tests con FakePingRunner que inyecta secuencia con pico.
+
+#### 15.4 — Persistencia del resumen de sesión — **COMPLETADA** (2026-11-30)
+- Nueva tabla `live_match_sessions` (id, game_server_ip, precision_tier,
+  started_at, ended_at, samples_count, spikes_count, latency_min/max/avg,
+  jitter_avg) — Schema v4/v5 (solo ADD, Regla 39).
+- Timeline de alta resolución opcional en JSONL (`live_match_YYYYMMDD.jsonl`)
+  con timestamp ms + latencia + jitter + loss.
+- DoD: al terminar la partida se persiste un resumen consultable desde
+  History; tests con DB `:memory:`.
+
+#### 15.5 — UI: indicador "Partida en curso" — **COMPLETADA** (2026-11-30)
+- Indicador en la ventana principal (label + última latencia + estado
+  OK/PICO) actualizado por el loop.
+- Botón "Iniciar/Detener monitoreo manual" para casos donde no se detecta
+  la partida automáticamente.
+- Sin overlay (fuera de alcance básico).
+- DoD: UI muestra latencia en vivo sin congelarse; tests smoke de MainWindow.
+- Mejora 15.5.1 (2026-11-30): detección de desconexión (estado `disconnected`
+  tras 3 muestras sin respuesta, alerta toast+sonido, recuperación automática).
+
+**Config nueva (`config.toml`):**
+```
+[live_match]
+enabled = false                 # opt-in (YAGNI v1)
+ping_interval_seconds = 2
+spike_threshold_ms = 150
+spike_min_duration_s = 2
+alert_cooldown_s = 30
+rolling_window_minutes = 5
+sound_alert = true
+record_timeline = false         # JSONL de alta resolución
+```
+
+**Dependencias nuevas:** ninguna (`winsound` y `urllib` son stdlib; `psutil` y
+`plyer` ya presentes).
+
+**Choque con protocolos:** Protocolo 19 (schema ADD), Protocolo 6 (DI por
+constructor), Protocolo 8 (imports diferidos), Regla 9.1 (DatabaseConnectionFactory
+por hilo), Regla 11.1 (single-run guard del controller sigue válido para el
+diagnóstico; el live monitor es un loop separado con su propio guard).
+
+**Definition of Done (fase):** con una partida real de LoL, GND detecta el
+inicio, monitorea latencia al server real cada 2s, alerta ante picos >150ms
+con cooldown, persiste un resumen al terminar la partida; suite verde;
+ruff+black+vulture limpio.
+
+---
+
+## Fase 16 — (Futuro, fuera de alcance básico)
+
+Reservada para mejoras posteriores, a priorizar cuando Fase 15 esté cerrada:
+- Correlación con recursos locales en picos (CPU/GPU/RAM/red via `psutil`,
+  top procesos, ancho de banda, Wi-Fi RSSI/canal en tiempo real).
+- Overlay always-on-top con métricas en vivo.
+- Predicción pre-partida: probabilidad de picos basada en baseline + jitter.
+- Tecnologías opcionales: `pynvml` (GPU NVIDIA), `pywin32` (ventanas/topmost),
+  `icmplib` (ping raw de alta frecuencia, requiere admin en Windows).
+
+---
+
 ## Estrategia de testing transversal
 
 - **Unitarios:** dominio, análisis, motor de recomendación — sin red ni disco real, 100% mockeado vía los `Protocol`.

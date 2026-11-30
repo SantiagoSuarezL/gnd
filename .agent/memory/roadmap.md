@@ -2,24 +2,24 @@
 
 ## Estado Actual
 
-> **Proyecto en pausa (última sesión 2026-08-02):** empaquetado Windows
-> completado — `launch_gnd.vbs` (launcher WSH sin cmd) +
-> `scripts/install_shortcut.ps1` (acceso directo escritorio) + helper
-> `CREATE_NO_WINDOW` (`src/gnd/network/_subprocess_helpers.py`) aplicado
-> a los 5 adapters reales (fix terminales cmd visibles desde pythonw.exe).
-> Suite: 1007 unit + 17 integration, ruff+black+vulture limpio. 4 commits
-> locales SIN pushear. Ver `session_log.md` (Post-Fase 14.0a).
+> **Plan actualizado (2026-11-29):** se definió el plan para medir ms reales
+> de partida y detectar picos transitorios durante la partida. Fases nuevas:
+> - **Fase 14** (14.0b-h): IP real del server de partida vía lockfile+LCU
+>   (tier `exact_ip`), prerequisito para ms reales.
+> - **Fase 15**: Live Match Monitor (alcance Básico) — ping continuo al game
+>   server real durante la partida + detección de picos + alertas (toast +
+>   sonido) + resumen persistido + indicador en UI.
+> - **Fase 16** (futuro): correlación con recursos locales, overlay, predicción.
 >
-> **Fase 14.0a COMPLETADA (2026-07-30):** VOs + Protocols + Fakes
-> para detección de IP real del servidor de LoL vía lockfile+LCU.
-> `GameflowSession`, `LockfileData`, `LockfileReader`, `LcuClient`
-> y sus fakes. `ActiveGameServerInfo` extendido con `precision_tier`
-> + `region_tag` (backwards-compat). 50 tests nuevos → 1000 unit.
-> Próxima sub-fase: 14.0b (adapter real lockfile). Ver `session_log.md`
-> (14.0a) y `lessons_learned.md` Regla 14.0a.1 (DNS regional:
-> solo NA1/EUW1 Riot-direct, región_edge pausado al futuro 14.0b).
-> Observación abierta (no bloqueante): ponderación DNS genéricos
-> bajo VPN en `observations.md`.
+> **Última sesión (2026-11-30):** Fase 15 cerrada — 15.4 persistencia del
+> resumen de sesión (`live_match_sessions`, schema v5), 15.5 UI + cableado
+> automático del monitor en vivo, mejora 15.5.1 detección de desconexión.
+> Suite: **1025 unit + 17 integration**, ruff+black+vulture+pip-audit limpio.
+> 4 commits locales SIN pushear. Ver `session_log.md`.
+>
+> **Fases 1-15 completadas.** Próxima fase: **16** (correlación con recursos
+> locales, overlay always-on-top, predicción pre-partida). Observación abierta:
+> ponderación DNS genéricos bajo VPN. TECHNICAL_SPEC §2.2 v2 pendiente (doc).
 
 - ✅ **Fase 0** — Setup del proyecto (estructura, pyproject.toml, .venv, CI local, README, config/ Pydantic Settings)
 - ✅ **Fase 1** — Modelos de dominio + Protocolos + Fakes in-memory (100% cobertura models/, 57 tests)
@@ -60,13 +60,24 @@
 
 - [ ] **Fase 14** — Precisión de medición para LoL: detección de IP real del server de partida vía lockfile+LCU
   - [x] **14.0a** Protocols + VOs + Fakes — **COMPLETADA** (2026-07-30). `models/gameflow_session.py` (VO `GameflowSession`), `models/lockfile_data.py` (VO `LockfileData` + classmethod `parse`), `domain/ports/lockfile_reader.py` (Protocol), `domain/ports/lcu_client.py` (Protocol), + 2 Fakes. `ActiveGameServerInfo` extendido con `precision_tier` + `region_tag` (backwards-compat). 50 tests nuevos → 1000 unit + 17 integration. ruff+black+vulture limpio. Investigación previa + verificación DNS empírica documentada en `lessons_learned.md` Regla 14.0a.1 (DNS regional: solo NA1/EUW1 Riot-direct, resto CF-anycast/NXDOMAIN → tier `regional_edge` pausado al futuro 14.0b). Decisión alcance: solo `exact_ip` (Opción 3) — ver `session_log.md` (14.0a).
-  - [ ] **14.0b** Adapter real `network/lockfile_discovery.py` — búsqueda de path configurable + parseo defensivo, degrada silenciosamente con log si LoL no corriendo.
-  - [ ] **14.0c** Adapter real `network/lcu_client_http.py` — `urllib.request` stdlib (sin `requests` dep), Basic auth `riot:PASSWORD`, `verify=False` self-signed, timeout 2s, parseo JSON defensivo.
-  - [ ] **14.0d** Integración en `LeagueOfLegendsModule.detect_active_server` — cascada: lockfile → LCU → si serverIp → tier=exact_ip, sino fallback inspector actual. Log eventos estructurados.
-  - [ ] **14.0e** DB schema v4 (ALTER TABLE `active_game_servers` ADD COLUMN `precision_tier`/`region_tag`, idempotente vía PRAGMA, Regla 39) + `config.lcu_*` (opt-in default False, paths búsqueda, timeout) + `composition_root` `build_game_module` extendido.
-  - [ ] **14.0f** Integración en `RunFullDiagnostics` — specs de probe Riot dinámicas por `precision_tier`; provider sigue siendo `riot_game_server` (no rompe baselines). UI + explanation honestos en recommendation engine.
-  - [ ] **14.0g** Documentación (TECHNICAL_SPEC.md §2.2 v2 + ARCHITECTURE.md), lesson 14.0a.1 final.
+  - [x] **14.0b** Adapter real `network/lockfile_discovery.py` — **COMPLETADA** (2026-11-29). `RealLockfileReader` con discovery por paths configurables + procesos (psutil diferido) + defaults `%LOCALAPPDATA%`. Parseo defensivo (LockfileData.parse), degrada con log `lockfile.skip`/`lockfile.found`. Password nunca se loguea. 10 tests unitarios. ruff+black limpio. Próximo: 14.0c.
+  - [x] **14.0c** Adapter real `network/lcu_client_http.py` — **COMPLETADA** (2026-11-29). `RealLcuClient` con urllib stdlib, Basic auth `riot:PASSWORD` (password nunca logueado), TLS self-signed acotado a localhost, timeout 2s, límite 1 MiB, parseo JSON defensivo. 12 tests. ruff+black limpio. Próximo: 14.0d.
+  - [x] **14.0d** Integración en `LeagueOfLegendsModule.detect_active_server` — **COMPLETADA** (2026-11-29). Cascada exact_ip (lockfile+LCU) con fallback al inspector UDP. 7 tests nuevos de cascada. ruff+black limpio. Próximo: 14.0e.
+  - [x] **14.0e** DB schema v4 + config.lcu + wiring — **COMPLETADA** (2026-11-29). Schema v4 con precision_tier/region_tag + migración idempotente. Config Lcu (enabled, lockfile_paths, process_names, timeout_seconds). composition_root construye adapters si lcu.enabled y juego LoL. 1016 tests verdes. Próximo: 14.0f.
+  - [x] **14.0f** Integración en `RunFullDiagnostics` — **COMPLETADA** (2026-11-29). active_game_server probe registra precision_tier/region_tag en logs; persistence ya guarda tier/region (14.0e). Provider sigue siendo `riot_game_server` (no rompe baselines). ruff+black limpio. Tests verdes.
+  - [x] **14.0g** Documentación — **COMPLETADA** (2026-11-29). Roadmap y IMPLEMENTATION_PLAN actualizados con Fase 14/15/16; lessons en session_log. (TECHNICAL_SPEC §2.2 v2 queda como follow-up opcional.)
+  - [x] **14.0h** Validación in-vivo — **COMPLETADA** (2026-11-29). Practice Tool: LCU devolvió `serverIp=192.207.0.8`, tier `exact_ip`, `game_server_detected=true`. `region_tag=null` (map.platformId no presente en esta build; no bloqueante). Diagnóstico midió el server real. Fase 14 cerrada.
   - [ ] **14.0h** Validación in-vivo (no bloqueante para cerrar 14.0): LoL corriendo con partida activa → confirmar `gameClient.serverIp` aparece y el tier `exact_ip` despacha un ping correcto. Pregunta 4 del plan (TCP SYN a 443 sobre game server UDP) revisitada con evidencia empírica aquí.
+
+- [x] **Fase 15** — Live Match Monitor (monitoreo en vivo durante la partida, alcance Básico) — **COMPLETADA** (2026-11-30).
+  - [x] **15.1** Detección de inicio/fin de partida vía LCU gameflow (polling configurable) — COMPLETADA. `LiveMatchMonitor._run` state machine.
+  - [x] **15.2** Ping continuo al game server real durante la partida (intervalo configurable, ventana rolling) — COMPLETADA.
+  - [x] **15.3** Detección de picos + alertas (toast plyer + sonido winsound + log estructurado + cooldown) — COMPLETADA.
+  - [x] **15.4** Persistencia del resumen de sesión (DB `live_match_sessions` schema v5 + JSONL de alta resolución opcional) — COMPLETADA.
+  - [x] **15.5** UI: indicador "Partida en curso" + botón iniciar/detener manual + cableado automático tras Run Diagnostics — COMPLETADA.
+  - [x] **15.5.1** Detección de desconexión (estado `disconnected`, alerta, recuperación) — COMPLETADA.
+
+- [ ] **Fase 16** — (Futuro) Correlación con recursos locales, overlay always-on-top, predicción pre-partida. Tecnologías opcionales: `pynvml`, `pywin32`, `icmplib`.
 
 ---
 

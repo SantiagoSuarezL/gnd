@@ -14,7 +14,7 @@ binarios externos no están disponibles (EP §1.2).
 
 ## Estado del proyecto
 
-**v1 funcional.** Fases 1-13 + 14.0a completadas. Suite de tests: **1007 unit +
+**v1 funcional.** Fases 1-15 completadas. Suite de tests: **1025 unit +
 17 integration**, `ruff` + `black` + `vulture` limpios (1 flake tkinter 12b.4.2
 conocido, pasa aislado).
 
@@ -32,6 +32,12 @@ Features implementadas:
 - **Features opt-in (Fase 12b):** notificaciones de escritorio (plyer), reportes
   periódicos automáticos (semanal/mensual), comparación con/sin Cloudflare WARP,
   speed test bajo demanda (ookla-speedtest), export Markdown.
+- **Live Match Monitor (Fase 15):** monitoreo en vivo durante la partida — ping
+  continuo al game server real cada 2s, detección de picos transitorios
+  (>150ms) y de caída de conectividad, alertas toast+sonido, persistencia del
+  resumen en SQLite (`live_match_sessions`, schema v5) y timeline JSONL opcional.
+  Arranque automático tras `Run Diagnostics` o al abrir la app; indicador en la
+  top bar con botón Start/Stop manual.
 - **Empaquetado Windows (post-Fase 14.0a):** launcher `launch_gnd.vbs` + acceso
   directo `GND.lnk` en el escritorio. Subprocesses con `CREATE_NO_WINDOW`
   (sin ventanas cmd parpadeantes desde `pythonw.exe`).

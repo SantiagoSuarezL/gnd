@@ -15,9 +15,9 @@
 
 ## Estado del proyecto
 
-**Fase actual:** Proyecto en pausa (última sesión 2026-08-02: empaquetado Windows — `launch_gnd.vbs` + `scripts/install_shortcut.ps1` + acceso directo escritorio + helper `CREATE_NO_WINDOW` en `src/gnd/network/_subprocess_helpers.py` aplicado a los 5 adapters reales). Fase 14.0a COMPLETADA (VOs + Protocols + Fakes para detección de IP real LoL vía lockfile+LCU — detalle en `session_log_archive.md`). 4 commits locales SIN pushear.
-**Próxima fase:** 14.0b (adapter real `network/lockfile_discovery.py`).
-**Suite:** 1007 unit + 17 integration, ruff+black+vulture limpio (1 flake tkinter 12b.4.2 conocido, pasa aislado).
+**Fase actual:** Fases 0-15 COMPLETADAS (última sesión 2026-11-30: Fase 15.4 persistencia + 15.5 UI/cableado + 15.5.1 desconexión). Próxima fase: 16 (correlación recursos, overlay, predicción). 4 commits locales SIN pushear.
+**Próxima fase:** 16 (Futuro — correlación con recursos locales, overlay always-on-top, predicción pre-partida).
+**Suite:** 1025 unit + 17 integration, ruff+black+vulture limpio (1 flake tkinter 12b.4.2 conocido, pasa aislado).
 
 ## Qué leer y cuándo
 

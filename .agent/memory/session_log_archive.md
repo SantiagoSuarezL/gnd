@@ -6,6 +6,26 @@
 
 ---
 
+## Sesión Fase 14 (14.0b-g) + Fase 15 (15.1-15.3) + fixes de producción (2026-11-29/30)
+
+**Contexto:** completar detección de IP real del server de LoL (Fase 14) y
+Live Match Monitor básico (Fase 15), corregir bugs encontrados en pruebas
+reales (traceroute encoding, lockfile protocol, hops vacíos).
+
+**Implementado:**
+- 14.0b: `RealLockfileReader` (discovery paths/procesos/defaults, password no logueado). 10 tests.
+- 14.0c: `RealLcuClient` (urllib, Basic auth, TLS self-signed localhost, timeout 2s). 12 tests.
+- 14.0d: cascada `exact_ip` en `LeagueOfLegendsModule.detect_active_server` (lockfile→LCU→tier exact_ip, sino fallback inspector). 7 tests.
+- 14.0e: schema v4 (`precision_tier`/`region_tag`), config `lcu.*` opt-in, wiring en composition_root.
+- 14.0f/g: logs precision_tier/region_tag, docs roadmap/plan actualizados.
+- 15.1-15.3: `LiveMatchMonitor` (auto-detect partida, ping continuo, picos, alertas toast+sonido, cooldown). 3 tests.
+- Fixes producción: encoding `errors="replace"` en ping/traceroute (byte 0xa0), guard `hops` vacíos en run_full_diagnostics e history reader, protocolos `https`/`http` en `LockfileData`, UI error "hops no puede ser vacío" resuelto.
+- Config: `lcu.*` y `live_match.*` (opt-in). Vulture whitelist actualizada. Suite: 1019 unit + 17 integration, ruff+black+vulture+pip-audit limpios.
+
+**Pendiente en esa sesión:** 14.0h (validación in-vivo con partida real), 15.4 (persistencia resumen), 15.5 (UI monitor), cableado LiveMatchMonitor a UI.
+
+---
+
 ## Sesión Post-Fase 13 (sesión 4) — Validación in-vivo WARP Comparison: APROBADA Y CERRADA (2026-07-30)
 
 **Contexto:** re-corrida del botón "Run WARP Comparison" con
@@ -471,4 +491,20 @@ fixeado.
 (búsqueda de path configurable + parseo defensivo), degradación
 silenciosa con log estructurado si LoL no está corriendo.
 Sin tocar domain/models.
+
+---
+
+## Sesión Post-Fase 14.0a — Empaquetado Windows: launcher VBS + acceso directo escritorio + CREATE_NO_WINDOW (2026-08-02)
+
+**Contexto:** empaquetar GND como app de Windows usable sin terminal. Evaluadas 3 opciones (PyInstaller `--onefile`, `--onedir`, y `.vbs` + venv local). Decisión: Opción C (.vbs + venv local). Suite: 1007 unit + 17 integration. 4 commits locales SIN pushear.
+
+**Launcher (`launch_gnd.vbs`):** WSH puro, sin cmd. Deriva repo root relativo a `ScriptFullName`, valida venv, `wsh.Run "pythonw.exe" -m gnd, 0, False`. `config.toml` se lee vía `Path.cwd()` → repo root.
+
+**Acceso directo (`scripts/install_shortcut.ps1`):** idempotente, `GND.lnk` en Desktop. Se ejecutó y verificó.
+
+**Bug de producción fixeado:** ventanas cmd visibles desde pythonw.exe por subprocess sin creationflags. Fix: helper `src/gnd/network/_subprocess_helpers.py` con `subprocess_kwargs()` → CREATE_NO_WINDOW. Aplicado en 5 adapters reales.
+
+**Config:** `config.toml` y `gnd_console_debug.log` agregados a `.gitignore`.
+
+**Lecciones:** NUNCA `Stop-Process -Name "wscript"`. Protocolo Crítico 48: subprocesses Windows SIEMPRE con CREATE_NO_WINDOW. Proyecto en pausa hasta 14.0b.
 

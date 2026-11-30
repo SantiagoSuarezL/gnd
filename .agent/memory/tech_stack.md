@@ -94,7 +94,7 @@ src/gnd/
 - **Rotación a medianoche:** `TimedRotatingFileHandler(when='midnight', backupCount=N)` reemplazó a `FileHandler`. Rotación automática a las 00:00 sin reiniciar la UI.
 - **Retención automática:** `backupCount=config.Logging.retention_days` (default 30) purga logs más viejos que N días en cada rotación.
 
-**Suite de tests:** 943 unitarios + 17 integration.
+**Suite de tests:** 1025 unitarios + 17 integration (post-Fase 15.5.1).
 
 ---
 
