@@ -11,11 +11,11 @@
 >   sonido) + resumen persistido + indicador en UI.
 > - **Fase 16** (futuro): correlación con recursos locales, overlay, predicción.
 >
-> **Última sesión (2026-11-30):** Fase 15 cerrada — 15.4 persistencia del
-> resumen de sesión (`live_match_sessions`, schema v5), 15.5 UI + cableado
-> automático del monitor en vivo, mejora 15.5.1 detección de desconexión.
-> Suite: **1025 unit + 17 integration**, ruff+black+vulture+pip-audit limpio.
-> 4 commits locales SIN pushear. Ver `session_log.md`.
+> **Última sesión (2026-11-30):** rediseño UI/UX dark mode — `ui/theme.py`
+> centralizado, header con acciones agrupadas + barra live, tabs/botones/
+> Treeview/scrollbars, secciones con veredicto coloreado, charts sincronizados,
+> atajos F5/Ctrl+E. Suite: **1025 unit + 17 integration**, ruff+black+vulture
+> limpio. Commits pusheados. Ver `session_log.md`.
 >
 > **Fases 1-15 completadas.** Próxima fase: **16** (correlación con recursos
 > locales, overlay always-on-top, predicción pre-partida). Observación abierta:

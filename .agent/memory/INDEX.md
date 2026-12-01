@@ -15,7 +15,7 @@
 
 ## Estado del proyecto
 
-**Fase actual:** Fases 0-15 COMPLETADAS (última sesión 2026-11-30: Fase 15.4 persistencia + 15.5 UI/cableado + 15.5.1 desconexión). Próxima fase: 16 (correlación recursos, overlay, predicción). 4 commits locales SIN pushear.
+**Fase actual:** Fases 0-15 COMPLETADAS + rediseño UI/UX dark mode (última sesión 2026-11-30: `ui/theme.py` centralizado, header/acciones, tabs, secciones, charts sincronizados, atajos F5/Ctrl+E). Próxima fase: 16 (correlación recursos, overlay, predicción). Commits pusheados.
 **Próxima fase:** 16 (Futuro — correlación con recursos locales, overlay always-on-top, predicción pre-partida).
 **Suite:** 1025 unit + 17 integration, ruff+black+vulture limpio (1 flake tkinter 12b.4.2 conocido, pasa aislado).
 

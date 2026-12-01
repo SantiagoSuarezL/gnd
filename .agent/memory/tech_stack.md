@@ -36,7 +36,7 @@
 
 **Capa de monitoreo (Fase 8):** `monitoring/route_monitor.py` (orquesta N traceroutes), `monitoring/aggregator.py` (agregación pura), `database/sqlite_monitoring_repository.py` (schema v2), DI completa (TracerouteRunner + Sleeper + Clock).
 
-**Capa UI (Fase 9):** `tkinter` (stdlib) dark mode, `ThreadPoolExecutor` + `threading` + `root.after(0, callback)`, `DatabaseConnectionFactory` (conexión SQLite por hilo).
+**Capa UI (Fase 9 + rediseño 2026-11-30):** `tkinter` (stdlib) dark mode, `ThreadPoolExecutor` + `threading` + `root.after(0, callback)`, `DatabaseConnectionFactory` (conexión SQLite por hilo). `ui/theme.py` centraliza la paleta dark moderna y los estilos ttk (botones primario/secundario, tabs, Treeview, scrollbars, separadores, labels semánticos). `ui/main_window.py` tiene header con acciones agrupadas + barra live separada, atajos F5/Ctrl+E e indicador live coloreado por estado. `ui/sections.py` usa body con scrollbar/borde/padding y veredicto coloreado. `visualization/charts.py` mantiene la paleta sincronizada con el tema.
 
 **Capa visualización (Fase 10):** `matplotlib` embebido en tkinter via `FigureCanvasTkAgg`.     `visualization/`: `models.py` (`ChartDataSet`, `SeriesPoint` inmutables), `ports.py` (`SeriesDataSource` Protocol), `queries.py` (`SqliteSeriesDataSource`), `charts.py` (5 funciones puras `ChartDataSet → Figure`). `ui/charts_section.py`: pestaña 6ta con scroll + botón Refresh + auto-refresh tras run.
 
@@ -75,7 +75,7 @@ src/gnd/
 ├── export/             # (Fase 12b.1) render Markdown de DiagnosticRun — funcion pura, sin IO
 ├── reports/             # (Fase 12b.3) composer Markdown de periodo + scheduler periodic con threading.Timer (reusa export/)
 ├── config/             # (Fase 0) settings Pydantic
-├── ui/                 # (Fase 9) tkinter dark mode
+├── ui/                 # (Fase 9 + rediseño) tkinter dark mode + theme.py
 └── application/         # (Fase 9) RunFullDiagnostics — orquesta las 7 etapas
 ```
 

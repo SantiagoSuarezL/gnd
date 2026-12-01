@@ -37,19 +37,12 @@ from matplotlib import pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
+from gnd.ui.theme import BG as _BG
+from gnd.ui.theme import FG_DIM as _FG_DIM
 from gnd.visualization import ChartDataSet, SeriesDataSource
 from gnd.visualization.charts import all_renderers
 
 logger = logging.getLogger(__name__)
-
-
-# Paleta dark (sincronizada con ui/main_window.py y charts.py)
-_BG = "#1e1e1e"
-_BG_ALT = "#252526"
-_FG = "#d4d4d4"
-_FG_DIM = "#808080"
-_ACCENT = "#007acc"
-_BORDER = "#3c3c3c"
 
 
 # Configuración de los 5 gráficos: (key, title visible, query_builder).
@@ -110,7 +103,7 @@ class ChartsSection(ttk.Frame):
     """
 
     def __init__(self, master: tk.Misc) -> None:
-        super().__init__(master, padding=8)
+        super().__init__(master, padding=12)
         self._source: SeriesDataSource | None = None
         self._canvases: list[FigureCanvasTkAgg] = []
         self._figures: list[Figure] = []

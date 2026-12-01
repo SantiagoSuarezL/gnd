@@ -6,6 +6,37 @@
 
 ---
 
+## Sesión Fase 15.4 + 15.5 + mejora 15.5.1 (2026-11-30)
+
+**Contexto:** cerrar la Fase 15 (Live Match Monitor) con persistencia del
+resumen de sesión, UI con indicador "Partida en curso" + botón manual, cableado
+automático tras `Run Diagnostics`, y detección de caída de conectividad.
+
+**Implementado:**
+- 15.4: modelo `LiveMatchSession` (frozen) + port `LiveMatchSessionRepository`
+  + Fake + adapter `SqliteLiveMatchSessionRepository` + tabla `live_match_sessions`
+  (schema v5) + builder `build_live_match_session_repository()`. El monitor
+  persiste al finalizar la partida (samples, spikes, latencia min/max/avg,
+  jitter avg, tier, región). Timeline JSONL opcional (`record_timeline`).
+- 15.5: `MainWindow` gana kwarg `live_match_monitor` (backwards-compat). Top bar:
+  label `Live: ...` + botón Start/Stop. Arranque automático en `run()` y tras
+  cada run exitoso; polling 1s; parada en `close()`. Botón vuelve a
+  "Start Live Monitor" al terminar.
+- 15.5.1: detección de desconexión — estado `disconnected` tras N muestras
+  consecutivas sin respuesta (default 3), alerta toast+sonido, recuperación
+  automática con toast "Conectividad restaurada". UI muestra
+  `Live: SIN CONECTIVIDAD`.
+- Wiring en `__main__.py`: `build_live_match_monitor()` (solo si LCU enabled +
+  juego LoL), inyectado en MainWindow.
+- Tests: `test_sqlite_live_match_session_repository.py` (4),
+  `test_live_match_monitor_persistence.py` (2). Vulture whitelist actualizada.
+- Suite final: **1025 unit + 17 integration**, ruff+black+vulture limpios.
+
+**Pendiente:** Fase 16 (correlación recursos, overlay, predicción, timeline UI).
+TECHNICAL_SPEC §2.2 v2 (doc opcional). 4 commits locales sin pushear.
+
+---
+
 ## Sesión Fase 14 (14.0b-g) + Fase 15 (15.1-15.3) + fixes de producción (2026-11-29/30)
 
 **Contexto:** completar detección de IP real del server de LoL (Fase 14) y

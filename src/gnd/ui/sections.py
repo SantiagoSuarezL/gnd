@@ -25,18 +25,14 @@ from gnd.models.probe_result import ProbeOutcomeKind, ProbeResult
 from gnd.models.recommendation import Recommendation
 from gnd.models.traceroute import TracerouteResult
 from gnd.monitoring.aggregator import format_anomalies_text
+from gnd.ui.theme import ACCENT, BG_ALT, BORDER, FG, FONT_MONO, VERDICT_COLORS
 
 # ---------------------------------------------------------------------------
 # Helpers de formateo
 # ---------------------------------------------------------------------------
 
 
-_VERDICT_COLORS = {
-    "safe_to_play": "#2e7d32",
-    "playable": "#f9a825",
-    "not_recommended_ranked": "#ef6c00",
-    "serious_issue": "#c62828",
-}
+_VERDICT_COLORS = dict(VERDICT_COLORS)
 
 
 _VERDICT_LABELS = {
@@ -101,35 +97,69 @@ class SectionFrame(ttk.Frame):
     """
 
     def __init__(self, master: tk.Misc, title: str) -> None:
-        super().__init__(master, padding=8)
+        super().__init__(master, padding=12)
         self._title = title
         self._build()
 
     def _build(self) -> None:
-        ttk.Label(self, text=self._title, style="SectionHeader.TLabel").grid(
-            row=0, column=0, sticky="ew"
+        header = ttk.Frame(self)
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 4))
+        ttk.Label(header, text=self._title, style="SectionHeader.TLabel").pack(
+            side="left"
         )
+
+        ttk.Separator(self, orient="horizontal").grid(
+            row=1, column=0, sticky="ew", pady=(0, 6)
+        )
+
+        body_frame = ttk.Frame(self)
+        body_frame.grid(row=2, column=0, sticky="nsew", pady=(0, 0))
+        self.rowconfigure(2, weight=1)
         self.columnconfigure(0, weight=1)
+        body_frame.columnconfigure(0, weight=1)
+        body_frame.rowconfigure(0, weight=1)
+
         self._body = tk.Text(
-            self,
+            body_frame,
             height=18,
             wrap="word",
             state="disabled",
-            background="#1e1e1e",
-            foreground="#d4d4d4",
-            insertbackground="#d4d4d4",
-            selectbackground="#264f78",
+            background=BG_ALT,
+            foreground=FG,
+            insertbackground=FG,
+            selectbackground=ACCENT,
+            selectforeground="#ffffff",
             relief="flat",
-            font=("Consolas", 10),
+            borderwidth=0,
+            highlightthickness=1,
+            highlightbackground=BORDER,
+            highlightcolor=ACCENT,
+            font=(FONT_MONO, 10),
+            padx=10,
+            pady=8,
         )
-        self._body.grid(row=1, column=0, sticky="nsew", pady=(4, 0))
-        self.rowconfigure(1, weight=1)
+        scrollbar = ttk.Scrollbar(
+            body_frame, orient="vertical", command=self._body.yview
+        )
+        self._body.configure(yscrollcommand=scrollbar.set)
+        self._body.grid(row=0, column=0, sticky="nsew")
+        scrollbar.grid(row=0, column=1, sticky="ns")
 
     def _set_body_text(self, text: str) -> None:
         self._body.configure(state="normal")
         self._body.delete("1.0", "end")
         self._body.insert("1.0", text)
         self._body.configure(state="disabled")
+
+    def _color_first_line(self, verdict: str) -> None:
+        """Colorea la primera línea (veredicto) según severidad."""
+        color = _VERDICT_COLORS.get(verdict)
+        if color is None:
+            return
+        self._body.tag_configure(
+            "verdict", foreground=color, font=(FONT_MONO, 10, "bold")
+        )
+        self._body.tag_add("verdict", "1.0", "1.end")
 
     def update_state(self, state: Any) -> None:
         raise NotImplementedError
@@ -172,6 +202,7 @@ class CurrentStatusSection(SectionFrame):
         for line in rec.explanation:
             lines.append(f"  - {line}")
         self._set_body_text("\n".join(lines))
+        self._color_first_line(rec.verdict)
 
 
 class NetworkTestsSection(SectionFrame):
@@ -344,3 +375,4 @@ class RecommendationsSection(SectionFrame):
             lines.append(" Anomalías detectadas (hops intermedios):")
             lines.append(format_anomalies_text(monitoring_hops))
         self._set_body_text("\n".join(lines))
+        self._color_first_line(rec.verdict)

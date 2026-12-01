@@ -58,6 +58,22 @@ from gnd.ui.sections import (
 )
 from gnd.ui.speed_test_comparison_controller import SpeedTestComparisonController
 from gnd.ui.speed_test_comparison_section import SpeedTestComparisonSection
+from gnd.ui.theme import (
+    ACCENT,
+    ACCENT_HOVER,
+    BG,
+    BG_ALT,
+    BG_ELEV,
+    BG_HOVER,
+    BORDER,
+    DANGER,
+    FG,
+    FG_DIM,
+    FG_MUTED,
+    FONT_UI,
+    SUCCESS,
+    WARNING,
+)
 from gnd.ui.warp_comparison_controller import WarpComparisonController
 from gnd.ui.warp_comparison_section import WarpComparisonSection
 from gnd.visualization import SeriesDataSource
@@ -65,51 +81,152 @@ from gnd.visualization import SeriesDataSource
 logger = logging.getLogger(__name__)
 
 
-# Paleta dark mode (colores derivados del tema "dark" de VS Code, una
-# ref familiar para el usuario. Tecnicamente: tonos medios de gris con
-# acento azul para emphasize.)
-_BG = "#1e1e1e"
-_BG_ALT = "#252526"
-_FG = "#d4d4d4"
-_FG_DIM = "#808080"
-_ACCENT = "#007acc"
-_BORDER = "#3c3c3c"
+# Paleta centralizada en gnd.ui.theme (dark mode moderno).
+_BG = BG
+_BG_ALT = BG_ALT
+_FG = FG
+_FG_DIM = FG_DIM
+_ACCENT = ACCENT
+_BORDER = BORDER
+_BG_ELEV = BG_ELEV
+_BG_HOVER = BG_HOVER
+_FG_MUTED = FG_MUTED
+_ACCENT_HOVER = ACCENT_HOVER
+_SUCCESS = SUCCESS
+_WARNING = WARNING
+_DANGER = DANGER
+_FONT_UI = FONT_UI
 
 
 def apply_dark_theme(root: tk.Tk) -> ttk.Style:
-    """Aplica un tema dark a ttk via `ttk.Style`.
+    """Aplica un tema dark moderno a ttk via ``ttk.Style``.
 
-    tkinter no trae un dark theme oob, pero `ttk.Style` permite
-    customizar colores de los widgets ttk (botones, notebook, labels).
-    Los widgets `tk.Text` usan colores directos via options (no style),
-    por eso se setean explicitamente en `sections.py`.
+    Mantiene la compatibilidad con el nombre histórico usado por tests y
+    composition_root. Centraliza la paleta en ``gnd.ui.theme``.
     """
     root.configure(background=_BG)
     style = ttk.Style(root)
-    # Ignoramos el theme por default; partimos de 'clam' que es el
-    # mas flexible para customizar (otros themes como 'vista' en
-    # Windows no respetan todos los_options).
     style.theme_use("clam")
 
+    # Base
     style.configure("TFrame", background=_BG, foreground=_FG)
-    style.configure("TButton", background=_BG_ALT, foreground=_FG, borderwidth=0)
+    style.configure("TLabel", background=_BG, foreground=_FG, font=(_FONT_UI, 10))
+    style.configure("TLabelframe", background=_BG, foreground=_FG, bordercolor=_BORDER)
+    style.configure("TLabelframe.Label", background=_BG, foreground=_FG_DIM)
+
+    # Botones
+    style.configure(
+        "TButton",
+        background=_BG_ELEV,
+        foreground=_FG,
+        borderwidth=0,
+        relief="flat",
+        padding=(12, 6),
+        font=(_FONT_UI, 10),
+    )
     style.map(
         "TButton",
-        background=[("active", _ACCENT), ("disabled", _BG_ALT)],
-        foreground=[("disabled", _FG_DIM)],
+        background=[
+            ("active", _ACCENT),
+            ("pressed", _ACCENT),
+            ("disabled", _BG_ALT),
+        ],
+        foreground=[("disabled", _FG_MUTED)],
     )
-    style.configure("TLabel", background=_BG, foreground=_FG)
-    style.configure("TNotebook", background=_BG, borderwidth=0)
     style.configure(
-        "TNotebook.Tab", background=_BG_ALT, foreground=_FG_DIM, padding=(12, 6)
+        "Accent.TButton",
+        background=_ACCENT,
+        foreground="#ffffff",
+        font=(_FONT_UI, 10, "bold"),
+        padding=(14, 7),
+    )
+    style.map(
+        "Accent.TButton",
+        background=[("active", _ACCENT_HOVER), ("pressed", _ACCENT_HOVER)],
+    )
+    style.configure(
+        "Secondary.TButton",
+        background=_BG_ELEV,
+        foreground=_FG,
+        padding=(12, 6),
+    )
+
+    # Notebook (tabs)
+    style.configure("TNotebook", background=_BG, borderwidth=0, tabmargins=(2, 2, 2, 0))
+    style.configure(
+        "TNotebook.Tab",
+        background=_BG_ALT,
+        foreground=_FG_DIM,
+        padding=(14, 8),
+        font=(_FONT_UI, 10),
+        borderwidth=0,
     )
     style.map(
         "TNotebook.Tab",
-        background=[("selected", _BG), ("active", _BG_ALT)],
+        background=[("selected", _BG_ELEV), ("active", _BG_HOVER)],
         foreground=[("selected", _FG), ("active", _FG)],
+        expand=[("selected", [1, 1, 1, 0])],
     )
-    style.configure("SectionHeader.TLabel", font=("Segoe UI", 11, "bold"))
-    style.configure("Accent.TButton", font=("Segoe UI", 10, "bold"))
+
+    # Entry / Combobox / Treeview / Scrollbar
+    style.configure(
+        "TEntry",
+        fieldbackground=_BG_ELEV,
+        foreground=_FG,
+        insertcolor=_FG,
+        bordercolor=_BORDER,
+    )
+    style.configure(
+        "TCombobox",
+        fieldbackground=_BG_ELEV,
+        background=_BG_ELEV,
+        foreground=_FG,
+        arrowcolor=_FG_DIM,
+        bordercolor=_BORDER,
+    )
+    style.configure(
+        "Treeview",
+        background=_BG_ALT,
+        foreground=_FG,
+        fieldbackground=_BG_ALT,
+        bordercolor=_BORDER,
+        rowheight=24,
+        font=(_FONT_UI, 10),
+    )
+    style.configure(
+        "Treeview.Heading",
+        background=_BG_ELEV,
+        foreground=_FG_DIM,
+        font=(_FONT_UI, 10, "bold"),
+        bordercolor=_BORDER,
+        relief="flat",
+    )
+    style.map("Treeview", background=[("selected", _ACCENT)])
+    style.configure(
+        "Vertical.TScrollbar",
+        background=_BG_ELEV,
+        troughcolor=_BG_ALT,
+        bordercolor=_BORDER,
+        arrowcolor=_FG_DIM,
+    )
+    style.configure(
+        "Horizontal.TScrollbar",
+        background=_BG_ELEV,
+        troughcolor=_BG_ALT,
+        bordercolor=_BORDER,
+        arrowcolor=_FG_DIM,
+    )
+
+    # Separadores y frames auxiliares
+    style.configure("TSeparator", background=_BORDER)
+
+    # Estilos semánticos de texto
+    style.configure("SectionHeader.TLabel", font=(_FONT_UI, 12, "bold"), foreground=_FG)
+    style.configure("Title.TLabel", font=(_FONT_UI, 16, "bold"), foreground=_FG)
+    style.configure("Subtitle.TLabel", font=(_FONT_UI, 10), foreground=_FG_DIM)
+    style.configure("Status.TLabel", font=(_FONT_UI, 10), foreground=_FG_DIM)
+    style.configure("Muted.TLabel", font=(_FONT_UI, 10), foreground=_FG_MUTED)
+
     return style
 
 
@@ -227,82 +344,99 @@ class MainWindow:
 
         self._root = tk.Tk()
         self._root.title("Game Network Diagnostics")
-        self._root.geometry("920x620")
-        self._root.minsize(720, 480)
+        self._root.geometry("1100x720")
+        self._root.minsize(820, 560)
         apply_dark_theme(self._root)
 
         self._build_layout()
 
     def _build_layout(self) -> None:
         # Top bar: titulo + boton run + estado
-        top = ttk.Frame(self._root, padding=(12, 8))
+        # --- Top bar: identidad + acciones principales ---
+        top = ttk.Frame(self._root, padding=(16, 12))
         top.pack(side="top", fill="x")
 
+        # Identidad (izquierda)
+        identity = ttk.Frame(top)
+        identity.pack(side="left", fill="y")
+        ttk.Label(identity, text="Game Network Diagnostics", style="Title.TLabel").pack(
+            anchor="w"
+        )
         ttk.Label(
-            top, text="Game Network Diagnostics", style="SectionHeader.TLabel"
-        ).pack(side="left")
+            identity,
+            text="Diagnóstico de red pre-partida para League of Legends",
+            style="Subtitle.TLabel",
+        ).pack(anchor="w")
+
+        # Acciones (derecha)
+        actions = ttk.Frame(top)
+        actions.pack(side="right", fill="y")
+
+        self._status_label = ttk.Label(actions, text="Listo.", style="Status.TLabel")
+        self._status_label.pack(anchor="e", pady=(0, 6))
+
+        buttons_row = ttk.Frame(actions)
+        buttons_row.pack(anchor="e")
+
+        self._speed_test_button = ttk.Button(
+            buttons_row,
+            text="Speed Test",
+            command=self._on_click_speed_test,
+            state="disabled",
+            style="Secondary.TButton",
+        )
+        self._speed_test_button.pack(side="right", padx=(6, 0))
+
+        self._warp_button = ttk.Button(
+            buttons_row,
+            text="WARP Compare",
+            command=self._on_click_warp_comparison,
+            state="disabled",
+            style="Secondary.TButton",
+        )
+        self._warp_button.pack(side="right", padx=(6, 0))
+
+        self._export_button = ttk.Button(
+            buttons_row,
+            text="Export Markdown",
+            command=self._on_click_export_markdown,
+            state="disabled",
+            style="Secondary.TButton",
+        )
+        self._export_button.pack(side="right", padx=(6, 0))
 
         self._run_button = ttk.Button(
-            top,
+            buttons_row,
             text="Run Diagnostics",
             command=self._on_click_run,
             style="Accent.TButton",
         )
-        self._run_button.pack(side="right", padx=(0, 0))
+        self._run_button.pack(side="right", padx=(6, 0))
 
-        # Fase 12b.1: Export Markdown de la última corrida. Disabled hasta
-        # que haya un run exitoso (handler habilita en `_apply_run`).
-        # Mismo grupo de botones que Run, a la izquierda del run_button.
-        self._export_button = ttk.Button(
-            top,
-            text="Export Markdown",
-            command=self._on_click_export_markdown,
-            state="disabled",
+        # Barra de monitoreo en vivo (debajo del header, discreta)
+        live_bar = ttk.Frame(self._root, padding=(16, 0, 16, 10))
+        live_bar.pack(side="top", fill="x")
+        self._live_status_label = ttk.Label(
+            live_bar, text="Live: idle", style="Muted.TLabel"
         )
-        self._export_button.pack(side="right", padx=(0, 8))
-
-        # Fase 12b.4: comparación WARP on/off. Disabled si la feature no
-        # está habilitada en config (warp_settings.enabled=False) o si
-        # warp-cli no está en PATH (warp_controller no disponible). El
-        # handler habilita en setup si todo está OK.
-        self._warp_button = ttk.Button(
-            top,
-            text="Run WARP Comparison",
-            command=self._on_click_warp_comparison,
-            state="disabled",
-        )
-        self._warp_button.pack(side="right", padx=(0, 8))
-
-        # Fase 12b.5: speed test bajo demanda. Disabled si la feature no
-        # está habilitada en config (speed_test_settings.enabled=False) o si
-        # speedtest no está en PATH (speed_test_controller no disponible).
-        self._speed_test_button = ttk.Button(
-            top,
-            text="Run Speed Test",
-            command=self._on_click_speed_test,
-            state="disabled",
-        )
-        self._speed_test_button.pack(side="right", padx=(0, 8))
-
-        self._status_label = ttk.Label(top, text="Listo.", foreground=_FG_DIM)
-        self._status_label.pack(side="right", padx=(0, 16))
-
-        # Fase 15.5: indicador de monitoreo en vivo (Partida en curso).
-        # Disabled si no hay monitor inyectado (backwards-compat/tests).
-        self._live_status_label = ttk.Label(top, text="Live: idle", foreground=_FG_DIM)
-        self._live_status_label.pack(side="left", padx=(12, 0))
-
+        self._live_status_label.pack(side="left")
         self._live_toggle_button = ttk.Button(
-            top,
+            live_bar,
             text="Start Live Monitor",
             command=self._on_click_live_toggle,
             state="normal" if self._live_match_monitor is not None else "disabled",
+            style="Secondary.TButton",
         )
-        self._live_toggle_button.pack(side="left", padx=(8, 0))
+        self._live_toggle_button.pack(side="left", padx=(10, 0))
 
-        # Notebook con las 5 secciones + Charts + WARP Comparison
+        # Separador sutil
+        ttk.Separator(self._root, orient="horizontal").pack(
+            side="top", fill="x", padx=0
+        )
+
+        # Notebook con las secciones
         nb = ttk.Notebook(self._root)
-        nb.pack(side="top", fill="both", expand=True, padx=8, pady=8)
+        nb.pack(side="top", fill="both", expand=True, padx=12, pady=(8, 4))
 
         self._sec_current = CurrentStatusSection(nb)
         nb.add(self._sec_current, text="Current Status")
@@ -339,6 +473,10 @@ class MainWindow:
         self._update_warp_button_state()
         # Habilitar botón Speed Test si feature está disponible
         self._update_speed_test_button_state()
+
+        # Atajos de teclado (F5 = correr, Ctrl+E = exportar)
+        self._root.bind("<F5>", lambda _event: self._on_click_run())
+        self._root.bind("<Control-e>", lambda _event: self._on_click_export_markdown())
 
     # --- Boton callback ---
 
@@ -385,7 +523,8 @@ class MainWindow:
         try:
             status = mon.status
             text = self._format_live_status(status)
-            self._live_status_label.configure(text=text)
+            color = self._live_status_color(status)
+            self._live_status_label.configure(text=text, foreground=color)
             if status.state == "finished":
                 self._live_toggle_button.configure(text="Start Live Monitor")
                 return  # detener polling; monitor ya terminó
@@ -416,6 +555,15 @@ class MainWindow:
                 f"{status.spikes} picos"
             )
         return f"Live: {status.state}"
+
+    @staticmethod
+    def _live_status_color(status: LiveMatchStatus) -> str:
+        """Color del indicador live según severidad (feedback visual rápido)."""
+        if status.state == "disconnected":
+            return _DANGER
+        if status.state == "monitoring":
+            return _WARNING if status.spikes > 0 else _SUCCESS
+        return _FG_DIM
 
     # --- Aplicacion de resultados en el main loop ---
 

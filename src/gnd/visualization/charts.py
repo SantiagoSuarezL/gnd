@@ -27,18 +27,18 @@ from matplotlib.figure import Figure
 
 from gnd.visualization.models import ChartDataSet
 
-# ── Paleta dark (sincronizada con ui/main_window.py) ──────────────
-_BG = "#1e1e1e"
-_BG_ALT = "#252526"
-_FG = "#d4d4d4"
-_FG_DIM = "#808080"
-_ACCENT = "#007acc"
-_BORDER = "#3c3c3c"
+# ── Paleta dark (sincronizada con gnd.ui.theme) ───────────────────
+_BG = "#0d1117"
+_BG_ALT = "#161b22"
+_FG = "#e6edf3"
+_FG_DIM = "#8b949e"
+_ACCENT = "#2f81f7"
+_BORDER = "#30363d"
 
 # Paleta cíclica para series múltiples (2+ providers en un mismo chart):
 # tonos suficientemente distinguibles sobre fondo dark.
-_SERIES_COLORS = ["#4ec9b0", "#ce9178", "#569cd6", "#c586c0", "#dcdcaa", "#9cdcfe"]
-_GRID_COLOR = "#3c3c3c"
+_SERIES_COLORS = ["#3fb950", "#d29922", "#58a6ff", "#bc8cff", "#ffa657", "#79c0ff"]
+_GRID_COLOR = "#30363d"
 
 
 def _style_dark_axes(ax: Axes) -> None:

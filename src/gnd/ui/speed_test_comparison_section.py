@@ -18,6 +18,15 @@ import tkinter as tk
 from tkinter import ttk
 
 from gnd.models.speed_test import SpeedTestComparisonResult
+from gnd.ui.theme import (
+    BG_ALT,
+    DANGER,
+    FG,
+    FG_DIM,
+    STATUS_COLORS,
+    SUCCESS,
+    WARNING,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +41,7 @@ class SpeedTestComparisonSection(ttk.Frame):
     """
 
     def __init__(self, parent: tk.Widget) -> None:
-        super().__init__(parent)
+        super().__init__(parent, padding=12)
         self._build_layout()
         self.update_state({})
 
@@ -49,7 +58,7 @@ class SpeedTestComparisonSection(ttk.Frame):
         self._status_label = ttk.Label(
             self,
             text="Sin resultados aún. Presiona 'Run Speed Test'.",
-            foreground="#808080",
+            foreground=FG_DIM,
         )
         self._status_label.pack(side="top", anchor="w", padx=8)
 
@@ -70,7 +79,7 @@ class SpeedTestComparisonSection(ttk.Frame):
         self._metrics_label.pack(side="top", anchor="w", padx=8, pady=(4, 8))
 
         # Server info
-        self._server_label = ttk.Label(self, text="", foreground="#808080")
+        self._server_label = ttk.Label(self, text="", foreground=FG_DIM)
         self._server_label.pack(side="top", anchor="w", padx=8, pady=(0, 8))
 
         # Explanation text
@@ -79,8 +88,8 @@ class SpeedTestComparisonSection(ttk.Frame):
             height=3,
             wrap="word",
             state="disabled",
-            background="#1e1e1e",
-            foreground="#d4d4d4",
+            background=BG_ALT,
+            foreground=FG,
             borderwidth=0,
         )
         self._explanation_text.pack(side="top", fill="x", padx=8, pady=(4, 8))
@@ -117,7 +126,7 @@ class SpeedTestComparisonSection(ttk.Frame):
         """
         if state.get("_error"):
             self._status_label.configure(
-                text=f"Error: {state['_error']}", foreground="#f48771"
+                text=f"Error: {state['_error']}", foreground=DANGER
             )
             self._verdict_label.configure(text="")
             self._score_label.configure(text="")
@@ -130,9 +139,9 @@ class SpeedTestComparisonSection(ttk.Frame):
         if state.get("is_running"):
             self._status_label.configure(
                 text="Ejecutando speed test...",
-                foreground="#d4d4d4",
+                foreground=FG,
             )
-            self._verdict_label.configure(text="Ejecutando...", foreground="#dcdcaa")
+            self._verdict_label.configure(text="Ejecutando...", foreground=WARNING)
             self._score_label.configure(text="")
             self._metrics_label.configure(text="")
             self._server_label.configure(text="")
@@ -146,7 +155,7 @@ class SpeedTestComparisonSection(ttk.Frame):
         if result is None:
             self._status_label.configure(
                 text="Sin resultados aún. Presiona 'Run Speed Test'.",
-                foreground="#808080",
+                foreground=FG_DIM,
             )
             self._verdict_label.configure(text="")
             self._score_label.configure(text="")
@@ -163,9 +172,9 @@ class SpeedTestComparisonSection(ttk.Frame):
         if not result.speed_test_controller_available:
             self._status_label.configure(
                 text="speedtest (ookla-speedtest) no encontrado en PATH",
-                foreground="#f48771",
+                foreground=DANGER,
             )
-            self._verdict_label.configure(text="Unavailable", foreground="#f48771")
+            self._verdict_label.configure(text="Unavailable", foreground=DANGER)
             self._score_label.configure(text="")
             self._metrics_label.configure(text="")
             self._server_label.configure(text="")
@@ -175,17 +184,11 @@ class SpeedTestComparisonSection(ttk.Frame):
 
         self._status_label.configure(
             text="Speed test completado",
-            foreground="#6a9955",
+            foreground=SUCCESS,
         )
 
         # Verdict (color coded)
-        verdict_colors = {
-            "improved": "#6a9955",
-            "degraded": "#f48771",
-            "neutral": "#dcdcaa",
-            "unavailable": "#f48771",
-        }
-        color = verdict_colors.get(result.overall_verdict, "#d4d4d4")
+        color = STATUS_COLORS.get(result.overall_verdict, FG)
         self._verdict_label.configure(
             text=result.overall_verdict.upper(),
             foreground=color,

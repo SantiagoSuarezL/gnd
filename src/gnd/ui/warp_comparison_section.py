@@ -17,6 +17,15 @@ import tkinter as tk
 from tkinter import ttk
 
 from gnd.models.warp_comparison import WarpComparisonResult
+from gnd.ui.theme import (
+    BG_ALT,
+    DANGER,
+    FG,
+    FG_DIM,
+    STATUS_COLORS,
+    SUCCESS,
+    WARNING,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +40,7 @@ class WarpComparisonSection(ttk.Frame):
     """
 
     def __init__(self, parent: tk.Widget) -> None:
-        super().__init__(parent)
+        super().__init__(parent, padding=12)
         self._build_layout()
         self.update_state({})
 
@@ -48,7 +57,7 @@ class WarpComparisonSection(ttk.Frame):
         self._status_label = ttk.Label(
             self,
             text="Sin resultados aún. Presiona 'Run WARP Comparison'.",
-            foreground="#808080",
+            foreground=FG_DIM,
         )
         self._status_label.pack(side="top", anchor="w", padx=8)
 
@@ -70,8 +79,8 @@ class WarpComparisonSection(ttk.Frame):
             height=3,
             wrap="word",
             state="disabled",
-            background="#1e1e1e",
-            foreground="#d4d4d4",
+            background=BG_ALT,
+            foreground=FG,
             borderwidth=0,
         )
         self._explanation_text.pack(side="top", fill="x", padx=8, pady=(4, 8))
@@ -112,7 +121,7 @@ class WarpComparisonSection(ttk.Frame):
         """
         if state.get("_error"):
             self._status_label.configure(
-                text=f"Error: {state['_error']}", foreground="#f48771"
+                text=f"Error: {state['_error']}", foreground=DANGER
             )
             self._verdict_label.configure(text="")
             self._score_label.configure(text="")
@@ -122,9 +131,9 @@ class WarpComparisonSection(ttk.Frame):
 
         if state.get("is_running"):
             self._status_label.configure(
-                text="Comparando WARP off vs on...", foreground="#d4d4d4"
+                text="Comparando WARP off vs on...", foreground=FG
             )
-            self._verdict_label.configure(text="Ejecutando...", foreground="#dcdcaa")
+            self._verdict_label.configure(text="Ejecutando...", foreground=WARNING)
             self._score_label.configure(text="")
             self._set_explanation("Esto puede tardar ~30-60s (dos corridas completas).")
             self._clear_tree()
@@ -134,7 +143,7 @@ class WarpComparisonSection(ttk.Frame):
         if result is None:
             self._status_label.configure(
                 text="Sin resultados aún. Presiona 'Run WARP Comparison'.",
-                foreground="#808080",
+                foreground=FG_DIM,
             )
             self._verdict_label.configure(text="")
             self._score_label.configure(text="")
@@ -149,9 +158,9 @@ class WarpComparisonSection(ttk.Frame):
         if not result.warp_controller_available:
             self._status_label.configure(
                 text="warp-cli no encontrado en PATH",
-                foreground="#f48771",
+                foreground=DANGER,
             )
-            self._verdict_label.configure(text="Unavailable", foreground="#f48771")
+            self._verdict_label.configure(text="Unavailable", foreground=DANGER)
             self._score_label.configure(text="")
             self._set_explanation("\n".join(result.verdict_explanation))
             self._clear_tree()
@@ -160,7 +169,7 @@ class WarpComparisonSection(ttk.Frame):
         if result.overall_verdict == "state_timeout":
             self._status_label.configure(
                 text="Comparación abortada: WARP no transicionó al estado objetivo",
-                foreground="#ce9178",
+                foreground=WARNING,
             )
         else:
             self._status_label.configure(
@@ -168,18 +177,11 @@ class WarpComparisonSection(ttk.Frame):
                     f"Comparación completada ({result.warp_off_duration_ms:.0f}ms + "
                     f"{result.warp_on_duration_ms:.0f}ms)"
                 ),
-                foreground="#6a9955",
+                foreground=SUCCESS,
             )
 
         # Verdict (color coded)
-        verdict_colors = {
-            "improved": "#6a9955",
-            "degraded": "#f48771",
-            "neutral": "#dcdcaa",
-            "unavailable": "#f48771",
-            "state_timeout": "#ce9178",  # Regla 12b.4.4: abort por race
-        }
-        color = verdict_colors.get(result.overall_verdict, "#d4d4d4")
+        color = STATUS_COLORS.get(result.overall_verdict, FG)
         self._verdict_label.configure(
             text=result.overall_verdict.upper(),
             foreground=color,

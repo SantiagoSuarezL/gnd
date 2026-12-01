@@ -10,39 +10,40 @@
 
 ## ÚLTIMA SESIÓN (detalle completo)
 
-### Fase 15.4 + 15.5 + mejora 15.5.1 (detección de desconexión) (2026-11-30)
+### Rediseño UI/UX dark mode (2026-11-30)
 
-**Contexto:** cerrar la Fase 15 (Live Match Monitor) con persistencia del
-resumen de sesión, UI con indicador "Partida en curso" + botón manual, cableado
-automático tras `Run Diagnostics`, y detección de caída de conectividad.
+**Contexto:** la UI tkinter se veía anticuada. Se cargaron skills de diseño
+(`impeccable`, `emil-design-eng`) y se aplicaron sus principios adaptados a
+desktop/tkinter (jerarquía, espaciado, color, consistencia, estados).
 
 **Implementado:**
-- 15.4: modelo `LiveMatchSession` (frozen) + port `LiveMatchSessionRepository`
-  + Fake + adapter `SqliteLiveMatchSessionRepository` + tabla `live_match_sessions`
-  (schema v5) + builder `build_live_match_session_repository()`. El monitor
-  persiste al finalizar la partida (samples, spikes, latencia min/max/avg,
-  jitter avg, tier, región). Timeline JSONL opcional (`record_timeline`).
-- 15.5: `MainWindow` gana kwarg `live_match_monitor` (backwards-compat). Top bar:
-  label `Live: ...` + botón Start/Stop. Arranque automático en `run()` y tras
-  cada run exitoso; polling 1s; parada en `close()`. Botón vuelve a
-  "Start Live Monitor" al terminar.
-- 15.5.1: detección de desconexión — estado `disconnected` tras N muestras
-  consecutivas sin respuesta (default 3), alerta toast+sonido, recuperación
-  automática con toast "Conectividad restaurada". UI muestra
-  `Live: SIN CONECTIVIDAD`.
-- Wiring en `__main__.py`: `build_live_match_monitor()` (solo si LCU enabled +
-  juego LoL), inyectado en MainWindow.
-- Tests: `test_sqlite_live_match_session_repository.py` (4),
-  `test_live_match_monitor_persistence.py` (2). Vulture whitelist actualizada.
-- Suite final: **1025 unit + 17 integration**, ruff+black+vulture limpios.
+- `src/gnd/ui/theme.py` (nuevo): paleta centralizada (fondo `#0d1117`, acento
+  `#2f81f7`, semánticos success/warning/danger, fuentes UI/mono, colores de
+  veredicto y de estados de comparación).
+- `ui/main_window.py`: tema ttk ampliado (botones primario/secundario, tabs,
+  Treeview, scrollbars, separadores, labels semánticos), header rediseñado
+  (título + subtítulo, acciones agrupadas, barra live separada), ventana
+  `1100x720` (mínimo `820x560`), atajos F5 y Ctrl+E, indicador live coloreado
+  según estado (verde/amarillo/rojo).
+- `ui/sections.py`: header con separador, body con scrollbar, borde y padding,
+  primera línea del veredicto coloreada por severidad.
+- `ui/charts_section.py`, `ui/warp_comparison_section.py`,
+  `ui/speed_test_comparison_section.py`: paleta y padding sincronizados.
+- `visualization/charts.py`: paleta de gráficos alineada con el tema.
+- Sin cambios de lógica ni contratos; backwards-compat con tests existentes.
 
-**Pendiente:** Fase 16 (correlación recursos, overlay, predicción, timeline UI).
-TECHNICAL_SPEC §2.2 v2 (doc opcional). 4 commits locales sin pushear.
+**Verificación:** `pytest` 1025 passed (17 integration deselected);
+ruff+black+vulture limpios; instanciación real de `MainWindow` + `_apply_run`
+con fakes sin errores Tk. No se corrió integración (solo UI).
+
+**Pendiente:** validar visualmente en pantalla real; opcional traducir pestañas
+al español. Fase 16 sigue pendiente.
 
 ---
 
 ## HISTORIAL RELEVANTE (comprimido, detalle completo en session_log_archive.md)
 
+- **Fase 15.4 + 15.5 + 15.5.1 (2026-11-30):** persistencia `live_match_sessions` (schema v5), UI del live monitor + cableado automático, detección de desconexión. 1025 unit + 17 integration. Detalle en archive (añadido en esta rotación).
 - **Fase 14 (14.0b-g) + Fase 15 (15.1-15.3) + fixes producción (2026-11-29/30):** adapters lockfile/LCU, cascada exact_ip, schema v4, config lcu, LiveMatchMonitor (auto-detect, ping continuo, picos, alertas), fixes encoding/hops vacíos. 1019 unit + 17 integration. Detalle en archive (añadido en esta rotación).
 - **Post-Fase 14.0a (empaquetado Windows, 2026-08-02):** launcher VBS + acceso directo + CREATE_NO_WINDOW en 5 adapters. 1007 unit + 17 integration. 4 commits locales sin pushear. Detalle en archive.
 - **Fase 14.0a** — Protocols + VOs + Fakes para detección de IP real LoL vía lockfile+LCU. Decisión Opción 3: solo tier `exact_ip`. 50 tests. 1000 tests.
