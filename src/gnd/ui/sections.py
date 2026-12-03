@@ -55,6 +55,20 @@ def _fmt_ms(v: float | None) -> str:
     return f"{v:.1f} ms" if v is not None else "N/A"
 
 
+def _fmt_responsible(rec: Recommendation) -> str:
+    """Etiqueta honesta del componente responsable.
+
+    ``unknown`` es el default del motor cuando ninguna regla matcheó: no es
+    un dato faltante, es "nada es responsable". Mostrarlo tal cual se lee
+    como bug de la app.
+    """
+    if rec.responsible_component != "unknown":
+        return rec.responsible_component
+    if rec.verdict == "safe_to_play":
+        return "ninguno (sin problemas detectados)"
+    return "sin determinar"
+
+
 def _format_probe_anomalies(probes: list[ProbeResult]) -> str:
     """Resumen determinista de anomalias en probes (regla fija 2026-07-25).
 
@@ -196,7 +210,7 @@ class CurrentStatusSection(SectionFrame):
                     f"-> {finished.strftime('%H:%M:%S')} ({dur:.1f}s)"
                 )
                 lines.append("")
-        lines.append(f" Componente responsable: {rec.responsible_component}")
+        lines.append(f" Componente responsable: {_fmt_responsible(rec)}")
         lines.append("")
         lines.append(" Explicación:")
         for line in rec.explanation:
@@ -357,7 +371,7 @@ class RecommendationsSection(SectionFrame):
         lines: list[str] = []
         lines.append(_VERDICT_LABELS.get(rec.verdict, rec.verdict))
         lines.append(f" Score de red: {rec.score}/100")
-        lines.append(f" Componente responsable: {rec.responsible_component}")
+        lines.append(f" Componente responsable: {_fmt_responsible(rec)}")
         lines.append("")
         lines.append(" Razonamiento del motor:")
         for line in rec.explanation:

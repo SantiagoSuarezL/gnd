@@ -11,6 +11,7 @@ from gnd.models.diagnostic_run import DiagnosticRun
 from gnd.models.game_endpoint import GameEndpoint
 from gnd.models.historical_baseline import HistoricalBaseline
 from gnd.models.latency_stats import LatencyStats
+from gnd.models.live_assessment import LiveAssessment, LiveAssessmentVerdict
 from gnd.models.monitoring import HopStats, MonitoringSample, MonitoringSession
 from gnd.models.probe_result import ProbeOutcomeKind, ProbeResult
 from gnd.models.recommendation import Recommendation
@@ -24,6 +25,8 @@ __all__ = [
     "HistoricalBaseline",
     "HopStats",
     "LatencyStats",
+    "LiveAssessment",
+    "LiveAssessmentVerdict",
     "MonitoringSample",
     "MonitoringSession",
     "ProbeOutcomeKind",

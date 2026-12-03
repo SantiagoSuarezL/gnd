@@ -19,11 +19,13 @@ Threading:
 from __future__ import annotations
 
 import logging
+import threading
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from gnd.application.live_assessment import LiveAssessmentSnapshot
 from gnd.application.live_match_monitor import LiveMatchMonitor, LiveMatchStatus
 from gnd.application.run_full_diagnostics import (
     DiagnosticParams,
@@ -49,6 +51,7 @@ from gnd.notifications.run_formatter import build_run_notification
 from gnd.reports.scheduler import ReportsScheduler
 from gnd.ui.charts_section import ChartsSection
 from gnd.ui.controller import DiagnosticsController
+from gnd.ui.live_result_section import LiveResultSection, format_duration
 from gnd.ui.sections import (
     CurrentStatusSection,
     HistoricalComparisonSection,
@@ -302,6 +305,8 @@ class MainWindow:
         self._last_speed_test_result: SpeedTestComparisonResult | None = None
         # Fase 15.5: monitor en vivo. None = feature desactivada (sin wiring).
         self._live_match_monitor = live_match_monitor
+        # Fase 16.1: assessment de 120 s bajo demanda (botón en la barra live).
+        self._assessment_in_flight = False
         self._controller = DiagnosticsController(
             use_case=use_case,
             targets=targets,
@@ -416,18 +421,35 @@ class MainWindow:
         # Barra de monitoreo en vivo (debajo del header, discreta)
         live_bar = ttk.Frame(self._root, padding=(16, 0, 16, 10))
         live_bar.pack(side="top", fill="x")
+        live_row = ttk.Frame(live_bar)
+        live_row.pack(fill="x")
         self._live_status_label = ttk.Label(
-            live_bar, text="Live: idle", style="Muted.TLabel"
+            live_row, text="Live: idle", style="Muted.TLabel"
         )
         self._live_status_label.pack(side="left")
         self._live_toggle_button = ttk.Button(
-            live_bar,
+            live_row,
             text="Start Live Monitor",
             command=self._on_click_live_toggle,
             state="normal" if self._live_match_monitor is not None else "disabled",
             style="Secondary.TButton",
         )
         self._live_toggle_button.pack(side="left", padx=(10, 0))
+        self._assess_button = ttk.Button(
+            live_row,
+            text="Evaluar partida",
+            command=self._on_click_assess_live,
+            state="disabled",
+            style="Secondary.TButton",
+        )
+        self._assess_button.pack(side="left", padx=(6, 0))
+        self._live_assessment_label = ttk.Label(
+            live_bar,
+            text="",
+            style="Muted.TLabel",
+            wraplength=980,
+        )
+        self._live_assessment_label.pack(anchor="w", pady=(4, 0))
 
         # Separador sutil
         ttk.Separator(self._root, orient="horizontal").pack(
@@ -435,31 +457,34 @@ class MainWindow:
         )
 
         # Notebook con las secciones
-        nb = ttk.Notebook(self._root)
-        nb.pack(side="top", fill="both", expand=True, padx=12, pady=(8, 4))
+        self._notebook = ttk.Notebook(self._root)
+        self._notebook.pack(side="top", fill="both", expand=True, padx=12, pady=(8, 4))
 
-        self._sec_current = CurrentStatusSection(nb)
-        nb.add(self._sec_current, text="Current Status")
-        self._sec_tests = NetworkTestsSection(nb)
-        nb.add(self._sec_tests, text="Network Tests")
-        self._sec_route = RouteAnalysisSection(nb)
-        nb.add(self._sec_route, text="Route Analysis")
-        self._sec_hist = HistoricalComparisonSection(nb)
-        nb.add(self._sec_hist, text="Historical Comparison")
-        self._sec_rec = RecommendationsSection(nb)
-        nb.add(self._sec_rec, text="Recommendations")
-        self._sec_charts = ChartsSection(nb)
-        nb.add(self._sec_charts, text="Charts")
-        self._sec_warp = WarpComparisonSection(nb)
-        nb.add(self._sec_warp, text="WARP Compare")
-        self._sec_speed_test = SpeedTestComparisonSection(nb)
-        nb.add(self._sec_speed_test, text="Speed Test")
+        self._sec_current = CurrentStatusSection(self._notebook)
+        self._notebook.add(self._sec_current, text="Current Status")
+        self._sec_live = LiveResultSection(self._notebook)
+        self._notebook.add(self._sec_live, text="Partida")
+        self._sec_tests = NetworkTestsSection(self._notebook)
+        self._notebook.add(self._sec_tests, text="Network Tests")
+        self._sec_route = RouteAnalysisSection(self._notebook)
+        self._notebook.add(self._sec_route, text="Route Analysis")
+        self._sec_hist = HistoricalComparisonSection(self._notebook)
+        self._notebook.add(self._sec_hist, text="Historical Comparison")
+        self._sec_rec = RecommendationsSection(self._notebook)
+        self._notebook.add(self._sec_rec, text="Recommendations")
+        self._sec_charts = ChartsSection(self._notebook)
+        self._notebook.add(self._sec_charts, text="Charts")
+        self._sec_warp = WarpComparisonSection(self._notebook)
+        self._notebook.add(self._sec_warp, text="WARP Compare")
+        self._sec_speed_test = SpeedTestComparisonSection(self._notebook)
+        self._notebook.add(self._sec_speed_test, text="Speed Test")
         if self._series_source is not None:
             self._sec_charts.set_source(self._series_source)
 
         # Inicialmente vacias
         for sec in (
             self._sec_current,
+            self._sec_live,
             self._sec_tests,
             self._sec_route,
             self._sec_hist,
@@ -511,9 +536,11 @@ class MainWindow:
             mon.stop()
             self._live_toggle_button.configure(text="Start Live Monitor")
             self._live_status_label.configure(text="Live: stopped", foreground=_FG_DIM)
+            self._assess_button.configure(state="disabled")
         else:
             mon.start()
             self._live_toggle_button.configure(text="Stop Live Monitor")
+            self._live_assessment_label.configure(text="")
             self._poll_live_status()
 
     def _poll_live_status(self) -> None:
@@ -523,8 +550,20 @@ class MainWindow:
         try:
             status = mon.status
             text = self._format_live_status(status)
+            progress = self._assessment_progress_text(mon, status)
+            if progress:
+                text = f"{text} · {progress}"
             color = self._live_status_color(status)
             self._live_status_label.configure(text=text, foreground=color)
+            if not self._assessment_in_flight:
+                self._assess_button.configure(
+                    state=(
+                        "normal"
+                        if mon.supports_live_assessment
+                        and status.state in ("monitoring", "disconnected", "finished")
+                        else "disabled"
+                    )
+                )
             if status.state == "finished":
                 self._live_toggle_button.configure(text="Start Live Monitor")
                 return  # detener polling; monitor ya terminó
@@ -533,13 +572,148 @@ class MainWindow:
             return
         self._root.after(1000, self._poll_live_status)
 
+    # --- Fase 16.1 / Fase A: evaluación abierta de la partida ---
+    def _on_click_assess_live(self) -> None:
+        mon = self._live_match_monitor
+        if mon is None or self._assessment_in_flight:
+            return
+        self._assessment_in_flight = True
+        self._assess_button.configure(state="disabled")
+        self._live_assessment_label.configure(
+            text="En vivo: evaluando…", foreground=_FG_DIM
+        )
+        threading.Thread(
+            target=self._run_live_assessment,
+            args=(mon,),
+            name="gnd-live-assess",
+            daemon=True,
+        ).start()
+
+    def _run_live_assessment(self, mon: LiveMatchMonitor) -> None:
+        """Worker: el cálculo es puro; la DB solo se lee para el baseline."""
+        try:
+            snapshot = mon.assess_match()
+        except Exception as exc:  # noqa: BLE001 — EP §1.2
+            logger.exception("Falla evaluando la partida en vivo")
+            msg = str(exc)
+            self._root.after(0, lambda: self._apply_live_assessment_error(msg))
+            return
+        self._root.after(0, lambda: self._apply_live_assessment(snapshot))
+
+    def _apply_live_assessment(self, snapshot: LiveAssessmentSnapshot) -> None:
+        self._assessment_in_flight = False
+        self._live_assessment_label.configure(
+            text=self._format_live_assessment(snapshot),
+            foreground=self._live_assessment_color(snapshot),
+        )
+        self._sec_live.update_state({"live_snapshot": snapshot})
+        # El veredicto completo vive en la pestaña: mostrarla de una.
+        self._notebook.select(self._sec_live)
+        if self._live_match_monitor is not None:
+            self._assess_button.configure(state="normal")
+
+    def _apply_live_assessment_error(self, msg: str) -> None:
+        self._assessment_in_flight = False
+        self._live_assessment_label.configure(
+            text=f"En vivo: error · {msg}", foreground=_DANGER
+        )
+        self._sec_live.show_error(msg)
+        self._notebook.select(self._sec_live)
+        if self._live_match_monitor is not None:
+            self._assess_button.configure(state="normal")
+
+    @staticmethod
+    def _format_live_assessment(snapshot: LiveAssessmentSnapshot) -> str:
+        result = snapshot.overall
+        label = {
+            "sin_datos": "SIN DATOS",
+            "insuficiente": "DATOS INSUFICIENTES",
+            "estable": "ESTABLE",
+            "riesgo": "RIESGO",
+            "no_ranked": "NO JUGAR RANKED",
+        }.get(snapshot.verdict, snapshot.verdict.upper())
+        minutes = result.duration_seconds / 60.0
+        span = (
+            f"{minutes:.0f} min" if minutes >= 1 else f"{result.duration_seconds:.0f} s"
+        )
+        text = f"En vivo: {label} · {result.windows} ventanas en {span}"
+        if result.windows == 0:
+            text = f"En vivo: {label} · 0 ventanas"
+        if snapshot.recent is not None and snapshot.recent.verdict != result.verdict:
+            recent_label = {
+                "sin_datos": "sin datos",
+                "insuficiente": "insuficiente",
+                "estable": "estable",
+                "riesgo": "riesgo",
+                "no_ranked": "no ranked",
+            }.get(snapshot.recent.verdict, snapshot.recent.verdict)
+            text += f" (últimos 120 s: {recent_label})"
+        # En la barra, la primera razón suele repetir "N ventanas en D s":
+        # mostrar la primera que agregue información real. Si el veredicto
+        # operativo viene de la racha reciente, citar esa racha.
+        source = result
+        if (
+            snapshot.recent is not None
+            and snapshot.recent.verdict == snapshot.verdict
+            and snapshot.verdict != result.verdict
+        ):
+            source = snapshot.recent
+        skip = f"{source.windows} ventanas"
+        details = [reason for reason in source.reasons if not reason.startswith(skip)]
+        detail = (details or source.reasons or [""])[0]
+        return f"{text} · {detail}".strip(" ·")
+
+    @staticmethod
+    def _live_assessment_color(snapshot: LiveAssessmentSnapshot) -> str:
+        verdict = snapshot.verdict
+        if verdict == "no_ranked":
+            return _DANGER
+        if verdict == "riesgo":
+            return _WARNING
+        if verdict == "estable":
+            return _SUCCESS
+        return _FG_DIM
+
+    @staticmethod
+    def _assessment_progress_text(
+        mon: LiveMatchMonitor, status: LiveMatchStatus
+    ) -> str:
+        """Progreso hacia un veredicto: ventanas, mínimo, tiempo en partida.
+
+        Vacío si no hay RTT del juego (nada comparable que evaluar) o si no
+        estamos en partida. Nunca inventa ventanas.
+        """
+        if not mon.supports_live_assessment:
+            return ""
+        if status.state not in ("monitoring", "finished"):
+            return ""
+        windows, min_windows, confident_windows = mon.assessment_progress()
+        if windows < min_windows:
+            missing = min_windows - windows
+            noun = "ventana" if missing == 1 else "ventanas"
+            stage = f"faltan {missing} {noun}"
+        elif windows < confident_windows:
+            stage = f"mínimo ok · veredicto confiable en {confident_windows}"
+        else:
+            stage = "veredicto confiable"
+        parts = [f"eval {windows} ventanas · {stage}"]
+        if status.started_at is not None and status.state == "monitoring":
+            elapsed = (datetime.now() - status.started_at).total_seconds()
+            parts.append(format_duration(max(0.0, elapsed)))
+        return " · ".join(parts)
+
     @staticmethod
     def _format_live_status(status: LiveMatchStatus) -> str:
         if status.state == "idle":
             return "Live: idle (esperando partida)"
         if status.state == "monitoring":
             lat = status.last_latency_ms
-            lat_txt = f"{lat:.0f} ms" if lat is not None else "--"
+            if lat is None:
+                lat_txt = "--"
+            elif status.latency_source in ("game_log", "game_stats"):
+                lat_txt = f"{lat:.0f} ms in-game"
+            else:
+                lat_txt = f"{lat:.0f} ms"
             return (
                 f"Live: {lat_txt} · {status.samples} muestras · "
                 f"{status.spikes} picos"

@@ -7,7 +7,8 @@ sin lanzar excepciones al caller (EP §1.2). Estrategia de discovery:
 2. Descubrimiento vía ``psutil``: procesos cuyo nombre esté en
    ``process_names`` → se inspeccionan su directorio de ejecución y cwd,
    buscando ``lockfile`` y ``Config/lockfile`` adyacentes.
-3. Defaults comunes del SO (variable de entorno ``LOCALAPPDATA`` + ruta Riot Client).
+3. Defaults comunes del SO (variable de entorno ``LOCALAPPDATA`` + ruta de
+   League of Legends). Los lockfiles de Riot Client (no-LCU) se excluyen.
 
 El primer archivo que exista y parsee correctamente gana. Si ninguno
 aparece o todos fallan, devuelve ``None`` con log estructurado
@@ -24,15 +25,24 @@ from pathlib import Path
 
 from gnd.models.lockfile_data import LockfileData
 
+# Sólo el cliente de League (LeagueClient/LeagueClientUx) escribe el lockfile
+# de la LCU. `RiotClientServices.exe` (Riot Client) tiene su PROPIO lockfile
+# pero NO expone `/lol-gameflow/*` — se excluye de la discovery.
 _DEFAULT_PROCESS_NAMES: tuple[str, ...] = (
     "LeagueClientUx.exe",
     "LeagueClient.exe",
-    "RiotClientServices.exe",
 )
 
 _DEFAULT_CANDIDATE_PATHS: tuple[str, ...] = (
-    r"%LOCALAPPDATA%\Riot Games\Riot Client\Config\lockfile",
     r"%LOCALAPPDATA%\Riot Games\League of Legends\Config\lockfile",
+)
+
+# Nombres de proceso (campo 1 del lockfile) que NO son la LCU de League.
+# Riot Client escribe `Riot Client:PID:PORT:...` en su propio lockfile y
+# devuelve 404 en `/lol-gameflow/*`. Se salta para no usar credenciales
+# contra el puerto equivocado.
+_NON_LCU_PROCESS_NAMES: frozenset[str] = frozenset(
+    {"riot client", "riotclientservices"}
 )
 
 
@@ -111,6 +121,11 @@ class RealLockfileReader:
             except ValueError as exc:
                 # No incluir el contenido (puede contener el password).
                 self._log_skip("parse_error", resolved, exc)
+                continue
+
+            if data.process_name.strip().lower() in _NON_LCU_PROCESS_NAMES:
+                # Lockfile de Riot Client (no-LCU): no autenticar contra él.
+                self._log_skip("non_lcu_process", resolved, None)
                 continue
 
             self._logger.debug(

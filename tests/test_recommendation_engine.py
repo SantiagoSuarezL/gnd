@@ -848,3 +848,46 @@ def test_constraint8_no_safe_to_play_ghost_text() -> None:
     full = " ".join(rec.explanation).lower()
     assert "todos los diagnosticos son normales" not in full
     assert "es seguro jugar ranked" not in full
+
+
+# ── Regresión Fase C: `riot_game_server` no medible != Riot degradado ──
+
+
+def test_riot_game_server_timeout_unmeasured_not_degraded() -> None:
+    """Regresión: `riot_game_server` `TIMEOUT` (stats=None) NO ⇒ responsible=riot.
+
+    Bug original: un game server de LoL no responde ICMP ni TCP-443, siempre
+    `TIMEOUT stats=None`; `_rule4` + `_is_degraded = not _is_healthy` lo
+    contaba como "servidor de partida Riot degradado" (responsible=riot,
+    not_recommended_ranked) aunque in-game hubiera ping normal. Reproduce el
+    fallo real con un `ProbeResult(outcome=TIMEOUT, stats=None)` sobre
+    `riot_game_server` (no mock del parser; provider real), internet sana.
+    """
+    probes = [p for p in _full_set() if p.provider != "riot_game_server"]
+    probes.append(_timeout("riot_game_server"))  # `TIMEOUT`, stats=None
+    rec = evaluate_recommendation(probes, **DEFAULTS)
+    assert rec.responsible_component != "riot"
+    assert rec.verdict != "not_recommended_ranked"
+    full = " ".join(rec.explanation).lower()
+    assert "servidor de partida de riot esta degradado" not in full
+
+
+def test_riot_game_server_timeout_does_not_count_as_internet_anomaly() -> None:
+    """`riot_game_server` `TIMEOUT` no entra en `_constraint8` (providers Internet)."""
+    probes = [p for p in _full_set() if p.provider != "riot_game_server"]
+    probes.append(_timeout("riot_game_server"))
+    rec = evaluate_recommendation(probes, baselines={}, **DEFAULTS)
+    full = " ".join(rec.explanation).lower()
+    assert "riot_game_server:" not in full  # no anomalía sobre game server
+
+
+def test_riot_game_server_filtered_still_counts_for_backwards_compat() -> None:
+    """No se cambia semántica `FILTERED` existente (Protocolo 2 + tests previos).
+
+    `_is_unmeasured` sólo excluye `TIMEOUT`; `FILTERED` `riot_game_server`
+    sigue como antes (`_rule4` responsible=riot). Backwards-compat.
+    """
+    probes = [p for p in _full_set() if p.provider != "riot_game_server"]
+    probes.append(_filtered("riot_game_server"))
+    rec = evaluate_recommendation(probes, **DEFAULTS)
+    assert rec.responsible_component == "riot"

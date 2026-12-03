@@ -71,6 +71,18 @@ def _is_degraded(p: ProbeResult | None) -> bool:
     return not _is_healthy(p)
 
 
+def _is_unmeasured(p: ProbeResult | None) -> bool:
+    """True si el probe no pudo medir nada por un timeout (no `SUCCESS`, no stats).
+
+    Distincion clave (Regla de Oro 5.1, "None != degradado"): un `TIMEOUT`
+    sin stats NO es lo mismo que una degradacion medida. Para un game server
+    de LoL, que no responde ICMP ni TCP-443, `TIMEOUT` significa "no se pudo
+    medir", no "el servidor de Riot esta degradado". `FILTERED` no se incluye
+    (Protocolo 2 + semantica ya cubierta) ni `UNREACHABLE`.
+    """
+    return p is not None and p.stats is None and p.outcome == ProbeOutcomeKind.TIMEOUT
+
+
 def _maxPacket_loss(*probes: ProbeResult) -> float:
     """Maximo packet loss entre probes con stats."""
     losses = [p.stats.packet_loss_pct for p in probes if p.stats is not None]
@@ -224,9 +236,17 @@ def _rule4_riot_degraded(
     riot_server = _get_probe(probes, "riot_game_server")
     riot_public = _get_probe(probes, "riot_public")
 
-    # Distincion clave: "no existe" != "existe pero degradado"
+    # Distincion clave: "no existe" != "existe pero degradado" != "no se pudo medir".
     riot_server_present = riot_server is not None
-    riot_server_degraded = riot_server_present and _is_degraded(riot_server)
+    # Fase C (falso positivo `responsible=riot`): `riot_game_server` no
+    # responde ICMP ni TCP-443; `TIMEOUT` (stats=None) NO es una degradacion
+    # medida de Riot. No contarlo como server degradado. `_rule5` sigue
+    # evaluando `stats is not None`; `_is_degraded(riot_public)` intacto.
+    riot_server_degraded = (
+        riot_server_present
+        and _is_degraded(riot_server)
+        and not _is_unmeasured(riot_server)
+    )
     riot_public_degraded = _is_degraded(riot_public)
 
     if not riot_server_degraded and not riot_public_degraded:

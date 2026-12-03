@@ -539,3 +539,184 @@ Sin tocar domain/models.
 
 **Lecciones:** NUNCA `Stop-Process -Name "wscript"`. Protocolo Crítico 48: subprocesses Windows SIEMPRE con CREATE_NO_WINDOW. Proyecto en pausa hasta 14.0b.
 
+---
+
+### Rediseño UI/UX dark mode (2026-11-30)
+
+**Contexto:** la UI tkinter se veía anticuada. Se cargaron skills de diseño
+(`impeccable`, `emil-design-eng`) y se aplicaron sus principios adaptados a
+desktop/tkinter (jerarquía, espaciado, color, consistencia, estados).
+
+**Implementado:**
+- `src/gnd/ui/theme.py` (nuevo): paleta centralizada (fondo `#0d1117`, acento
+  `#2f81f7`, semánticos success/warning/danger, fuentes UI/mono, colores de
+  veredicto y de estados de comparación).
+- `ui/main_window.py`: tema ttk ampliado (botones primario/secundario, tabs,
+  Treeview, scrollbars, separadores, labels semánticos), header rediseñado
+  (título + subtítulo, acciones agrupadas, barra live separada), ventana
+  `1100x720` (mínimo `820x560`), atajos F5 y Ctrl+E, indicador live coloreado
+  según estado (verde/amarillo/rojo).
+- `ui/sections.py`: header con separador, body con scrollbar, borde y padding,
+  primera línea del veredicto coloreada por severidad.
+- `ui/charts_section.py`, `ui/warp_comparison_section.py`,
+  `ui/speed_test_comparison_section.py`: paleta y padding sincronizados.
+- `visualization/charts.py`: paleta de gráficos alineada con el tema.
+- Sin cambios de lógica ni contratos; backwards-compat con tests existentes.
+
+**Verificación:** `pytest` 1025 passed (17 integration deselected);
+ruff+black+vulture limpios; instanciación real de `MainWindow` + `_apply_run`
+con fakes sin errores Tk. No se corrió integración (solo UI).
+
+**Pendiente:** validar visualmente en pantalla real; opcional traducir pestañas
+al español. Fase 16 sigue pendiente.
+
+---
+
+### Fase A+B+C — fix `SIN CONECTIVIDAD` falso (live) + `responsible=riot` falso (2026-11-30)
+
+**Diagnóstico raíz (verificado en vivo en partida PRACTICETOOL + logs + graphify):**
+game server LoL `192.207.0.8` (LCU `gameClient.serverIp`, `serverPort=7004`,
+`region_tag=null`) **no responde ICMP ni TCP-443**; `RealPingRunner` →
+`outcome=TIMEOUT stats=None`. Ping in-game ~66ms = RTT UDP Riot, **no expuesto
+por API local** (LCU sin campo ping; LCD `https://127.0.0.1:2999` sin `ping`;
+`gameClient` sin latencia). `stats=None` ≠ desconexión (Protocolo 2 / Regla 5.1).
+
+**Fase A+B (`SIN CONECTIVIDAD` falso en `src/gnd/application/live_match_monitor.py`):**
+- `stats is None` NO incrementa fallos; muestra excluida (`Live: --`); `FILTERED` no cuenta.
+- `disconnected` = señales de CONECTIVIDAD (`disconnect_after_failures`, default 3) + histéresis `recover_after_successes`; recuperación `_fire_reconnected`.
+- `session is None`/lockfile no leído con match → `disconnected` (no `finished`); `phase=="Reconnect"`→`disconnected`; `phase=="InProgress"` sin server→`disconnected`; `finished` sólo con LCU ok sin match. `LiveMatchStatus.state` +`disconnected`.
+- `use_game_server_icmp_as_connectivity` default **False**. `disconnected` no se pisa con spike.
+- Nuevo puerto `ConnectivityProbe`, adapter `RealConnectivityProbe` (reusa `PingRunner`, targets `1.1.1.1/8.8.8.8`, `SUCCESS`+`FILTERED`→ok, nunca lanza), `FakeConnectivityProbe`, kwarg `connectivity_probe`, wiring `composition_root`.
+- `LiveMatchConfig`/`LiveMatch` += `disconnect_after_failures`, `recover_after_successes`, `use_game_server_icmp_as_connectivity`, `connectivity_targets`, `connectivity_timeout_ms`.
+- **No implementa ping in-game fiel** (`Live: --`, sin spike sin `stats`). Opción B (Npcap UDP / Fase 16) pendiente; honesto, no se promete 66ms.
+
+**Fase C (`responsible=riot` falso en `src/gnd/recommendations/engine.py` `_rule4_riot_degraded`):**
+- `_is_degraded = not _is_healthy` trataba `riot_game_server` `TIMEOUT stats=None` (no medible) como server Riot degradado. Nuevo `_is_unmeasured` (`stats is None and outcome==TIMEOUT`); `riot_server_degraded = present and _is_degraded and not _is_unmeasured`. **No** `_is_unmeasured` para `FILTERED` (tests existentes `_filtered` intactos) ni `UNREACHABLE`.
+- `riot_public`, `_rule5` (`stats is not None`), `_constraint8`, `_is_anomaly`, score, `_is_healthy`, `_is_degraded` intactos. Verificado construido: `riot_game_server TIMEOUT` + internet sana → `responsible=unknown`, `verdict=safe_to_play`. Verdad `SIN CONECTIVIDAD` no tocada por C; **A+B no toca `_rule4`.**
+
+**Tests de regresión (6):** `test_recommendation_engine.py` (`_timeout riot_game_server` no→riot; `FILTERED` backwards-compat), `test_live_match_monitor.py` (`stats=None` no→disconnected; `FILTERED` no cuenta; disconnected+recovered vía sonda).
+
+**Verificación:** `pytest tests/ -q` **1031 passed, 17 deselected**; `pytest tests/ -m integration -q` **17 passed**; `ruff check`+`black --check` limpios; `vulture src/gnd --min-confidence 60` limpio. `ruff --fix`+`black` aplicados. Flujos reales (no mocks): LCU `get_gameflow_session`, `ping`, `RealPingRunner`, `RealConnectivityProbe.is_connected()=True`, `evaluate_recommendation`. No se tocó `RealPingRunner`.
+
+**No commits** (no autorizado). No memoria Opción B. Fase 16 pendiente. `_update_status` muta mismo `LiveMatchStatus` (preexistente; no tocado).
+
+---
+
+## Sesión 2026-11-30 — fix lockfile LCU + análisis UDP/ENet + revisión Opción B (detalle verbatim)
+
+### Sesión 2026-11-30 — fix lockfile LCU (Riot Client vs LeagueClient) + análisis riguroso protocolo UDP LoL + revisión Opción B
+
+**Sin Opción B implementada. Sin commits. Suite tras fix: 1035 unit + 17 integration.**
+
+**1) Bug real arreglado (autorizado): `RealLockfileReader` elegía el lockfile EQUIVOCADO.**
+- En esta máquina hay DOS lockfiles: `%LOCALAPPDATA%\Riot Games\Riot Client\Config\lockfile`
+  (**Riot Client**, `RiotClientServices.exe`, proceso `"Riot Client"`) y `C:\Riot Games\League of Legends\lockfile`
+  (**LeagueClient**, `LeagueClient.exe` + `LeagueClientUx.exe`, proceso `"LeagueClient"`). Hay TRES procesos de
+  League en `C:\Riot Games\League of Legends\` (`LeagueClient.exe`, `LeagueClientUx.exe`, `LeagueClientUxRender.exe`)
+  + game `...\Game\League of Legends.exe`. Usuario: distingue cliente (tienda/runas/campeones) vs game (in-partida/objetos/mapa).
+- Riot Client **NO es LCU**: hit `GET /lol-gameflow/v1/session` → **404**; LCU real vive en el puerto del **LeagueClient** lockfile.
+- Root cause: `_DEFAULT_CANDIDATE_PATHS` ponía Riot Client **primero** + `RiotClientServices.exe` en `_DEFAULT_PROCESS_NAMES`;
+  no se filtraba por `process_name`. `read()` devolvía Riot Client → LCU 404 → `phase=None` → `detect_active_server`/`LiveMatchMonitor` sin match.
+- **Fix mínimo en `src/gnd/network/lockfile_discovery.py`:** sacar `RiotClientServices.exe`; sacar ruta Riot Client;
+  `_NON_LCU_PROCESS_NAMES={"riot client","riotclientservices"}` → **saltar lockfile no-LCU** tras parse (`lockfile.skip reason="non_lcu_process"`);
+  password **nunca** logueado. Backwards-compat.
+- **Regresión +4 tests** en `tests/test_real_lockfile_reader.py`. Verificado EN VIVO (solo lectura): `read()`→`LeagueClient` port 63204;
+  end-to-end `RealLcuClient.get_gameflow_session`→`phase=InProgress, serverIp=192.207.0.8, serverPort=7246` (hoy `7113`; dinámico); `region=None` (no bloqueante).
+- **Verificación PROTOCOLO_SALIDA:** `pytest tests/ -q` **1035 passed, 17 deselected**; `pytest tests/ -m integration -q` **17 passed**;
+  `ruff check` + `black --check` limpios; `vulture ... --min-confidence 60` limpio. Toca código de red.
+
+**2) Revisión del plan de Opción B del usuario (read-only; no implementé nada).**
+- **Objetivo real del usuario:** que el monitoreo se acerque lo más posible al **ping verdadero in-game**, porque un pico de lag durante
+  la medición puede repetirse en ranked → decidir no entrar. Honesto `≈`, `None`, no prometer 66.
+- Plan del usuario verificado contra código + entorno: OB-0..OB-8 orden razonable; **pero** OB-2 "emparejar out→in seq/payload/key"
+  **asume pares correlacionables no confirmados**; y el provider no debe contaminar baselines.
+
+**3) Verificación EMPÍRICA del entorno (sin tocar repo; sin admin; sin inyectar paquetes).**
+- **Npcap NO estaba; usuario lo instaló.** `sc query npcap` RUNNING; `C:\Windows\System32\Npcap\{Packet.dll,wpcap.dll}` +
+  `C:\Windows\System32\{Packet.dll,wpcap.dll}`; registro `AdminOnly=0`, `WinPcapCompatible=1`. **pktmon.exe ya estaba** (no hacía falta).
+- Captura pasiva propia vía `ctypes`+`wpcap.dll`, BPF `udp and host <serverIp>`, interfaz Ethernet; guardada en `%TEMP%\opencode`. Scripts en TEMP, no repo.
+- Partida **Practice Tool InProgress**, **WARP off**, **ping in-game ~69ms**.
+
+**4) HALLAZGOS PROTOCOLO DE RED LoL.**
+- **`serverIp` + `serverPort` dinámicos.** `serverIp` por LCU `gameClient.serverIp` (`192.207.0.8`, `precision_tier=exact_ip`; `region_tag=null`).
+  **`serverPort` por LCU NO siempre = puerto UDP real.** Observado: `7004`→`7246`→`7113`. Filtrar por **IP + puerto observado**.
+- **Server no responde ICMP ni TCP-443**; sólo UDP propietario. `RealPingRunner`→TIMEOUT; `stats=None`≠desconexión.
+- **NO hay ping expuesto por API:** LCU sin campo; LCD sin `ping`; game no responde. El ping lo **calcula el cliente**.
+- **Protocolo = ENet (libenet), reliable UDP.** Header `peerID(2)+sentTime(2ms,wrap 65535)`, 6/8 bytes; ACK `receivedReliableSequenceNumber` + `receivedSentTime`;
+  RTT = `serviceTime - receivedSentTime`. Layout público 2015 **probable, no verificado** contra esta build.
+- Captura empírica: tráfico simétrico, ~19-28 ms inter-arrival, tokens de sesión compartidos; **pareja RTT NO probada con parser propio**.
+- **Ping in-game (~66-69ms) vs transporte medido (~19-28ms): NO coinciden.**
+
+**5) VEREDICTO honesto sobre `rtt_ms` (en esa sesión).**
+- RTT arquitectónicamente posible en ENet, pero **NO empíricamente demostrado** por captura propia.
+- `rtt_ms` sólo si par comprobable; si no `None`/`Live: --`; **no prometer 66/69**.
+- **Proveedor:** no meter `rtt_ms` UDP en `provider="riot_game_server"` (contamina baselines ICMP/TCP + `_rule5`).
+- Fase A+B+C intacta. Opción B pendiente.
+
+**6) Rutas propuestas.**
+- A) RE riguroso acotado del layout ENet-de-LoL. B) Opción B-Lite pasiva (Npcap, `rtt_ms=None` salvo par confirmado).
+- Recomendado: B primero.
+
+**Rotación:** el detalle de la sesión Fase A+B+C ya estaba en archive; esta sesión (ENet) se archiva aquí en la rotación siguiente (2026-11-30, Fase 16 RTT real vía logs).
+
+---
+
+### Sesión 2026-11-30 — RTT real in-game desde GameLogs (Fase 16 / Opción B honesta)
+
+**Objetivo cumplido: el Live Match Monitor muestra el RTT que el propio cliente de LoL usa in-game, leído pasivamente de disco. Sin ICMP, sin Npcap, sin tocar el proceso del juego. Suite: 1049 unit + 17 integration.**
+
+**1) Hallazgo que resuelve `rtt_ms` (verificado EN VIVO).**
+- El cliente de LoL **mide su propio RTT** y lo escribe en `C:\Riot Games\League of Legends\Logs\GameLogs\<sesión>\`:
+  - `<sesión>_netlog.txt` (texto, fila cada ~10 s): `ping` (col 8), `Latency in Window` (14), `Packet Loss percentage in Window` (15),
+    `Jitter in Window` (16), `Latency Min in Window` (19), `Latency Max in Window` (20). Address enmascarado `X.X.X.X`.
+  - `<sesión>_netstats.csv` (CSV con header, fila cada ~10 s): `network.rtt_average` y `network.rtt_jitter` **en segundos**,
+    `network.peer_address`/`network.peer_port` (IP/puerto reales), `network.status`.
+- Es el **mismo número que el jugador ve in-game** (promedio de ventana del cliente), no una estimación de transporte.
+- Los archivos se actualizan **en vivo** (~10 s); verificado con `rtt_average` pasando de 70.6 → 71.8 ms mientras la partida seguía.
+- Lectura **pasiva y read-only**: no se inyectan paquetes, no se toca el proceso, no requiere admin. Sin Npcap.
+
+**2) Implementación (archivos nuevos/modificados).**
+- `models/game_latency.py` — VO frozen `GameLatencySample`: `rtt_ms`, `jitter_ms`, `latency_min_ms`, `latency_max_ms`,
+  `packet_loss_pct`, `game_time_ms`, `observed_at`, `source`; valida finitud/rangos.
+- `domain/ports/game_latency_source.py` — Protocol `GameLatencySource.latest(server_ip) -> GameLatencySample | None`; **nunca lanza** (EP §1.2).
+- `network/lol_game_log_latency.py` — adapter `LolGameLogLatencySource`:
+  - escanea `Logs/GameLogs/*/` por mtime, elige la sesión cuyo `netstats.csv` tenga el `server_ip` del LCU (o sin peer aún);
+  - tails incrementales (`_FileTail` bytes + buffer, `_CsvTail` con header) que descartan la última línea incompleta mientras el juego escribe;
+  - frescura por mtime del archivo (default 15 s); si está viejo → `None` (no se inventa latencia);
+  - prefiere `netlog.txt` (trae min/max/loss/jitter) y cae a `netstats.csv` si no hay netlog;
+  - detección opcional de instalación no-default vía `psutil` **con import diferido** (Regla 12b.2.1); sin psutil → sólo rutas default.
+- `domain/fakes/fake_game_latency_source.py` — fake in-memory.
+- `application/live_match_monitor.py`:
+  - kwarg opcional `game_latency_source`, campo `LiveMatchStatus.latency_source`;
+  - con fuente, la latencia sale del log del juego; el ping ICMP **no se ejecuta** (en LoL siempre TIMEOUT) salvo flag
+    `use_game_server_icmp_as_connectivity`;
+  - dedupe de ventanas (`game.time` o mtime) para no inflar `samples`/timeline cada 2 s;
+  - picos sobre `latency_max_ms` de la ventana (un pico transitorio aparece ahí aunque el promedio suba poco); requiere 1 ventana
+    cuando la fuente es el juego (`spike_min_samples` se mantiene para ICMP);
+  - `rtt_ms=None` cuando no hay ventana fresca (`Live: --`), nunca un valor inventado.
+- `config/__init__.py` + `config.toml` — `use_game_log_latency=True`, `game_log_root=None` (autodetección),
+  `game_log_stale_seconds=15`. `composition_root` cablea `LolGameLogLatencySource`.
+- `ui/main_window.py` — muestra `Live: 76 ms in-game · N muestras · M picos` para `game_log`/`game_stats`; el resto sigue igual.
+
+**3) Verificación real (no mocks).**
+- Adapter contra la partida activa (Practice Tool): `rtt_ms` 74 → 80 → 76 ms en tres ventanas consecutivas, `source="game_log"`,
+  `game_time_ms` avanzando ~10 s, `observed_at` = mtime del log. Coincide con el ping mostrado in-game.
+- E2E `LiveMatchMonitor` + `RealLockfileReader` + `RealLcuClient` + `LolGameLogLatencySource` + `RealPingRunner`:
+  `('monitoring', None)` al detectar `serverIp=192.207.0.8`, luego `('monitoring', 76.0, 'game_log', 1)` y
+  `('monitoring', 75.0, 'game_log', 2)`. **Cero llamadas ICMP** en el camino con fuente de logs.
+- Tests nuevos: 10 de `LolGameLogLatencySource` (parseo netlog/netstats, peer mismatch, stale, append incremental, línea parcial,
+  fallback, sesión más vieja con peer correcto, root inexistente/archivo, roots default) + 4 del monitor (RTT real sin ICMP,
+  pico por max de ventana, sin muestra no inventa, flag de conectividad conserva ICMP).
+- `pytest tests/ -q` **1049 passed, 17 deselected**; `pytest tests/ -m integration -q` **17 passed**;
+  `ruff check src tests` + `black --check src tests` limpios; `vulture` (config pyproject) limpio.
+
+**4) Límites honestos.**
+- Granularidad ~10 s (una fila por ventana), no por paquete: es el promedio que reporta el cliente, fiel al in-game pero no instantáneo.
+- Detección de picos = `Latency Max in Window` de 10 s; un pico sub-ventana se ve como máximo de ventana.
+- No se agregó provider nuevo ni se tocaron baselines (`riot_game_server` sigue ICMP/TCP).
+- No hay fallback a ICMP cuando la fuente de logs devuelve `None` (sería ruido: el game server no responde ICMP); se muestra `--`.
+- Sin commits (no autorizado).
+
+**Rotación:** la sesión anterior (fix lockfile + análisis UDP/ENet + revisión Opción B) se comprimió a HISTORIAL y su detalle
+verbatim pasó a `session_log_archive.md`.
+

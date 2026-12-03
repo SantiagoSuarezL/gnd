@@ -15,9 +15,9 @@
 
 ## Estado del proyecto
 
-**Fase actual:** Fases 0-15 COMPLETADAS + rediseño UI/UX dark mode (última sesión 2026-11-30: `ui/theme.py` centralizado, header/acciones, tabs, secciones, charts sincronizados, atajos F5/Ctrl+E). Próxima fase: 16 (correlación recursos, overlay, predicción). Commits pusheados.
-**Próxima fase:** 16 (Futuro — correlación con recursos locales, overlay always-on-top, predicción pre-partida).
-**Suite:** 1025 unit + 17 integration, ruff+black+vulture limpio (1 flake tkinter 12b.4.2 conocido, pasa aislado).
+**Fase actual:** Fases 0-15 COMPLETADAS + rediseño UI/UX dark mode + Fase A+B+C + **Fase 16 / Opción B (RTT real in-game) + Fase 16.1 + Fase A "Partida" (assessment en vivo sin falsos positivos, ventana abierta, progreso)** (última sesión 2026-12-03). Próxima fase: 16 (correlación recursos, overlay, predicción). Sin commits en esta sesión. + fix lockfile LCU (Riot Client vs LeagueClient) 2026-11-30.
+**Próxima fase:** 16 (Futuro — correlación con recursos locales, overlay always-on-top, predicción pre-partida). Opción B **ya resuelta** vía logs del cliente (`GameLatencySource`); vía Npcap/ENet = fallback teórico sin ventaja. Assessment en vivo (Fase 16.1) no persiste el veredicto y no cambia schema.
+**Suite:** 1109 unit + 17 integration, ruff+black+vulture limpio (1 flake tkinter 12b.4.2 conocido, pasa aislado).
 
 ## Qué leer y cuándo
 

@@ -29,12 +29,14 @@ ConnectionInspector real).
 """
 
 from gnd.domain.fakes.fake_connection_inspector import FakeConnectionInspector
+from gnd.domain.fakes.fake_connectivity_probe import FakeConnectivityProbe
 from gnd.domain.fakes.fake_database_connection_factory import (
     FakeDatabaseConnectionFactory,
 )
 from gnd.domain.fakes.fake_diagnostics_repository import FakeDiagnosticsRepository
 from gnd.domain.fakes.fake_dns_resolver import FakeDnsResolver
 from gnd.domain.fakes.fake_game_diagnostics_module import FakeGameDiagnosticsModule
+from gnd.domain.fakes.fake_game_latency_source import FakeGameLatencySource
 from gnd.domain.fakes.fake_network_interface_inspector import (
     FakeNetworkInterfaceInspector,
 )
@@ -51,12 +53,14 @@ from gnd.domain.fakes.fake_traceroute_runner import FakeTracerouteRunner
 from gnd.domain.fakes.fake_warp_controller import FakeWarpController
 
 __all__ = [
+    "FakeConnectivityProbe",
     "FakeConnectionInspector",
     "FakeDatabaseConnectionFactory",
     "FakeDiagnosticsRepository",
     "FakeDnsResolver",
     "FakeDesktopNotifier",
     "FakeGameDiagnosticsModule",
+    "FakeGameLatencySource",
     "FakeMonitoringRepository",
     "FakeNetworkInterfaceInspector",
     "FakePingRunner",

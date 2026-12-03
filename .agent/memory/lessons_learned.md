@@ -370,3 +370,31 @@ provider — la Regla 12b.4.5 la formaliza al nivel de delta entre
 dos runs. Errar en esto le da al usuario la falsa impresión de que
 WARP/DNS/etc. "mejoró a cero" cuando en realidad nunca se midió.*
 
+---
+
+## Regla de Oro 16.0.1 [RTT in-game: leer los logs del cliente del juego, no reconstruir el protocolo]
+
+**Contexto:** durante dos sesiones se intentó obtener el RTT real de LoL
+capturando tráfico UDP con Npcap y buscando pares ACK/`sentTime` en el
+protocolo ENet propietario. La captura era pasiva y funcionaba, pero el
+layout de la variante no estaba confirmado y la pareja RTT no se pudo
+demostrar (el ping in-game ~66–80 ms tampoco coincidía con el RTT de
+transporte ~19–28 ms).
+
+**Hallazgo:** el propio cliente de LoL ya mide el RTT y lo persiste en
+`Logs/GameLogs/<sesión>/<sesión>_netlog.txt` (fila cada ~10 s: `ping`,
+`Latency in Window`, `Jitter in Window`, `Latency Max in Window`,
+`Packet Loss percentage in Window`) y en `<sesión>_netstats.csv`
+(`network.rtt_average` en segundos, peer address/port, status). Es el
+mismo número que el jugador ve in-game, actualizado en vivo, sin admin,
+sin Npcap y sin tocar el proceso. La fuente de verdad estaba en disco.
+
+**Regla de Oro:** *Antes de reconstruir un protocolo propietario o capturar
+paquetes para derivar una métrica que el propio cliente ya conoce, buscá si
+el cliente la persiste en logs/telemetría local. Un archivo de log con el
+número exacto es preferible a una reimplementación frágil: es read-only,
+sobrevive a updates del protocolo y no requiere privilegios. Si el log tiene
+cadencia de ventana (~10 s), mostralo como “promedio de ventana” — no lo
+vendas como medición por paquete. Y si el dato no está fresco, devolvé
+`None`/`--`; nunca inventes latencia.*
+

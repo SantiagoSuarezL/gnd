@@ -45,6 +45,7 @@ if TYPE_CHECKING:
     from gnd.domain.ports.lcu_client import LcuClient
     from gnd.domain.ports.lockfile_reader import LockfileReader
 from gnd.domain.ports.game_diagnostics_module import GameDiagnosticsModule
+from gnd.domain.ports.game_latency_source import GameLatencySource
 from gnd.domain.ports.live_match_session_repository import (
     LiveMatchSessionRepository,
 )
@@ -55,6 +56,8 @@ from gnd.domain.ports.warp_controller import WarpController
 from gnd.models.report_config import ReportConfig, ReportPeriod
 from gnd.network.lcu_client_http import RealLcuClient
 from gnd.network.lockfile_discovery import RealLockfileReader
+from gnd.network.lol_game_log_latency import LolGameLogLatencySource
+from gnd.network.real_connectivity_probe import RealConnectivityProbe
 from gnd.network.real_dns_resolver import RealDnsResolver
 from gnd.network.real_network_interface_inspector import (
     RealNetworkInterfaceInspector,
@@ -146,13 +149,36 @@ def build_live_match_monitor() -> LiveMatchMonitor | None:
         sound_alert=bool(settings.live_match.sound_alert),
         record_timeline=bool(settings.live_match.record_timeline),
         logs_dir=settings.logging.logs_dir,
+        # Fase A+B (fix `SIN CONECTIVIDAD` falso): `disconnected` se basa en
+        # conectividad real, no en `stats is None` del ping al game server.
+        disconnect_after_failures=int(settings.live_match.disconnect_after_failures),
+        recover_after_successes=int(settings.live_match.recover_after_successes),
+        use_game_server_icmp_as_connectivity=bool(
+            settings.live_match.use_game_server_icmp_as_connectivity
+        ),
     )
+    ping_runner = RealPingRunner()
+    connectivity_probe = RealConnectivityProbe(
+        ping_runner=ping_runner,
+        targets=tuple(settings.live_match.connectivity_targets),
+        timeout_ms=int(settings.live_match.connectivity_timeout_ms),
+    )
+    game_latency_source: GameLatencySource | None = None
+    if settings.live_match.use_game_log_latency:
+        # Fase 16 / Opción B honesta: el RTT real lo mide el cliente y lo
+        # escribe en GameLogs. Es el mismo número que se ve in-game.
+        game_latency_source = LolGameLogLatencySource(
+            log_root=settings.live_match.game_log_root or None,
+            max_age_seconds=float(settings.live_match.game_log_stale_seconds),
+        )
     return LiveMatchMonitor(
         lockfile_reader=lockfile_reader,
         lcu_client=lcu_client,
-        ping_runner=RealPingRunner(),
+        ping_runner=ping_runner,
         repository=repository,
         config=cfg,
+        connectivity_probe=connectivity_probe,
+        game_latency_source=game_latency_source,
     )
 
 

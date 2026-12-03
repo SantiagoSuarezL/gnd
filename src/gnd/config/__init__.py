@@ -96,6 +96,31 @@ class LiveMatch(BaseModel):
 
     `record_timeline`: si True, escribe timeline JSONL de alta resolucion
     (Fase 15.4, pendiente).
+
+    Fase A+B (fix `SIN CONECTIVIDAD` falso):
+    - `disconnect_after_failures`: N señales de conectividad seguidas antes
+      de `disconnected`. Default 3.
+    - `recover_after_successes`: N señales de conectividad seguidas para
+      volver de `disconnected` a `monitoring`. Default 1.
+    - `use_game_server_icmp_as_connectivity`: si True, un ping ICMP fallido
+      al game server cuenta como fallo de conectividad. **Default False**:
+      el game server de LoL no responde ICMP; `stats is None` NO es
+      desconexión (Protocolo 2). La conectividad se evalúa con una sonda
+      independiente (`ConnectivityProbe`) + señal LCU.
+    - `connectivity_targets`: targets conocidos para la sonda de
+      conectividad independiente. Default `("1.1.1.1", "8.8.8.8")`.
+    - `connectivity_timeout_ms`: timeout por target de la sonda. Default 1000.
+
+    Fase 16 / Opción B (RTT real in-game):
+    - `use_game_log_latency`: si True (default), la latencia mostrada viene
+      del RTT que mide el propio cliente de LoL y escribe en
+      `Logs/GameLogs/<sesión>/*_netlog.txt` y `*_netstats.csv` (es el mismo
+      número que el jugador ve in-game). Si False, se mantiene el ping
+      ICMP histórico al game server (que en LoL siempre da TIMEOUT).
+    - `game_log_root`: raíz de `GameLogs` a leer. None/"" = autodetección
+      (instalación default + proceso del juego).
+    - `game_log_stale_seconds`: antigüedad máxima del último flush del log
+      para considerarlo muestra válida (el juego escribe cada ~10 s).
     """
 
     enabled: bool = False
@@ -106,6 +131,14 @@ class LiveMatch(BaseModel):
     alert_cooldown_seconds: float = 30.0
     sound_alert: bool = True
     record_timeline: bool = False
+    disconnect_after_failures: int = 3
+    recover_after_successes: int = 1
+    use_game_server_icmp_as_connectivity: bool = False
+    connectivity_targets: tuple[str, ...] = ("1.1.1.1", "8.8.8.8")
+    connectivity_timeout_ms: int = 1000
+    use_game_log_latency: bool = True
+    game_log_root: str | None = None
+    game_log_stale_seconds: float = 15.0
 
 
 class Lcu(BaseModel):

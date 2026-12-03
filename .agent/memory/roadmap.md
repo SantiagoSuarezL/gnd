@@ -11,11 +11,17 @@
 >   sonido) + resumen persistido + indicador en UI.
 > - **Fase 16** (futuro): correlación con recursos locales, overlay, predicción.
 >
-> **Última sesión (2026-11-30):** rediseño UI/UX dark mode — `ui/theme.py`
-> centralizado, header con acciones agrupadas + barra live, tabs/botones/
-> Treeview/scrollbars, secciones con veredicto coloreado, charts sincronizados,
-> atajos F5/Ctrl+E. Suite: **1025 unit + 17 integration**, ruff+black+vulture
-> limpio. Commits pusheados. Ver `session_log.md`.
+> **Última sesión (2026-12-03):** Assessment en vivo sin falsos positivos
+> (Fase 16.1 + Fase A "Partida"). `LiveAssessment` separado de `Recommendation`
+> (sin score, sin `_rule5`, sin `HistoricalBaseline`, misma base de medición +
+> condiciones sostenidas + confianza; pico aislado→riesgo no no_ranked),
+> `LiveMatchMonitor.assess_match`, **ventana abierta** (no corta a los 120 s,
+> + `Últimos 120 s`, `max_duration` 1 h, cobertura con huecos, mínimo 4 /
+> confiable 8), pestaña **Partida** "Evaluar partida", **progreso en vivo**,
+> `unknown`→ninguno. **Sin schema change, sin provider nuevo, sin persistencia.**
+> Suite: **1109 unit + 17 integration**, ruff+black+vulture limpio.
+> Validado en partida real por el usuario (100 ms; 73.2 ms/32 ventanas/5 min 22 s).
+> Sin commits. Ver `session_log.md`.
 >
 > **Fases 1-15 completadas.** Próxima fase: **16** (correlación con recursos
 > locales, overlay always-on-top, predicción pre-partida). Observación abierta:
@@ -77,7 +83,10 @@
   - [x] **15.5** UI: indicador "Partida en curso" + botón iniciar/detener manual + cableado automático tras Run Diagnostics — COMPLETADA.
   - [x] **15.5.1** Detección de desconexión (estado `disconnected`, alerta, recuperación) — COMPLETADA.
 
-- [ ] **Fase 16** — (Futuro) Correlación con recursos locales, overlay always-on-top, predicción pre-partida. Tecnologías opcionales: `pynvml`, `pywin32`, `icmplib`.
+- [x] **Fase A+B+C (2026-11-30)** — fix `SIN CONECTIVIDAD` falso (live: `stats is None`≠disconnected; `FILTERED`; `session is None`; `Reconnect`; sonda `ConnectivityProbe`; histéresis) + `responsible=riot` falso (`_rule4` + `_is_unmeasured`, `TIMEOUT stats=None` no-medible no→riot; `_rule5` intacto). +6 tests regresión. 1035 unit + 17 integration.
+- [x] **Opción B — RTT real in-game (2026-11-30)** — el cliente de LoL escribe su RTT en `Logs/GameLogs/<sesión>/*_netlog.txt` y `*_netstats.csv`. Nuevo VO `GameLatencySample`, puerto `GameLatencySource`, adapter `LolGameLogLatencySource` (selectivo por peer IP, tail incremental, frescura por mtime, read-only), wiring opcional en `LiveMatchMonitor` (sin ICMP cuando hay logs; picos por `Latency Max in Window`; `rtt_ms=None` si no hay ventana fresca) y UI `XX ms in-game`. Verificado en partida real 74–80 ms. **No contamina baselines** (no crea provider). +14 tests. 1049 unit + 17 integration.
+- [x] **Fase 16.1 + Fase A (2026-12-03)** — Assessment en vivo sin falsos positivos + pantalla "Cómo salió la partida". `models/live_assessment.py` VO `LiveAssessment` frozen (`sin_datos|insuficiente|estable|riesgo|no_ranked`, no score, `None`→`--`, validación exhaustiva) + `LiveAssessmentSnapshot`; `application/live_assessment.py` `LiveAssessmentConfig` + `assess_live_match` + `collect_live_samples`. Separado de `Recommendation`: no `_rule5`, no `HistoricalBaseline`, no `evaluate_recommendation`, `compute_network_score` intacto. Misma base (baseline = `LiveMatchSession`, RTT-cliente vs RTT-cliente, ≥3 sesiones, 1.5x/2x), sostenido (ratios, no máx puntual; pico aislado→riesgo no no_ranked), confianza (≥4/≥8 + cobertura). `connectivity_ok=False` único sin datos que `no_ranked`; `None` no penaliza. `LiveMatchMonitor.assess_match` (buffer único, `deque` 1 h, clear por partida, no segunda lectura de la fuente, repo roto EP §1.2, progreso). Ventana **abierta** + últimos 120 s + `max_duration_seconds`. kwargs default None; no provider nuevo; no schema change; EP §1.2/§1.4; models sin infra; VOs frozen; Vulture limpio. UI pestaña **Partida** `LiveResultSection`, botón "Evaluar partida", veredicto efectivo peor, razones, threading `root.after`, progreso en vivo, `unknown`→ninguno; no persistencia. + tests. 1109 unit + 17 integration. Sin commits.
+- [ ] **Fase 16** — (Futuro) Correlación con recursos locales, overlay always-on-top, predicción pre-partida. Tecnologías opcionales: `pynvml`, `pywin32`, `icmplib`. Opción B (RTT in-game) **ya resuelta vía logs del cliente**; la vía Npcap/ENet queda como fallback teórico sin ventaja práctica.
 
 ---
 

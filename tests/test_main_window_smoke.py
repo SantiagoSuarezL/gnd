@@ -7,7 +7,7 @@ y pobladas. Este test simula ese flujo sin display bloqueante.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -524,3 +524,153 @@ class TestMainWindowSmoke:
             assert any("Export" in m for m in messageboxes_shown) or reraise_msg
         finally:
             window._root.destroy()
+
+
+def test_apply_live_assessment_actualiza_label():
+    """Fase 16.1: el veredicto en vivo se pinta con etiqueta y color."""
+    from unittest.mock import Mock
+
+    from gnd.application.live_assessment import (
+        LiveAssessmentSnapshot,
+        assess_live_match,
+    )
+    from gnd.models.game_latency import GameLatencySample
+    from gnd.ui.main_window import MainWindow
+    from gnd.ui.theme import SUCCESS
+
+    samples = [
+        GameLatencySample(
+            rtt_ms=78.0,
+            latency_max_ms=78.0,
+            jitter_ms=8.0,
+            packet_loss_pct=0.0,
+            game_time_ms=i,
+            observed_at=datetime.now(),
+        )
+        for i in range(12)
+    ]
+    result = assess_live_match(samples)
+    snapshot = LiveAssessmentSnapshot(overall=result)
+    window = MainWindow(
+        use_case=Mock(),
+        targets=Mock(),
+        params=Mock(),
+        live_match_monitor=Mock(is_running=False),
+    )
+    try:
+        window._apply_live_assessment(snapshot)
+        text = window._live_assessment_label.cget("text")
+        assert "En vivo: ESTABLE" in text
+        assert str(window._live_assessment_label.cget("foreground")) == SUCCESS
+        # Fase A: el panel "Partida" muestra el detalle y queda seleccionado.
+        body = window._sec_live._body.get("1.0", "end")
+        assert "ESTABLE" in body
+        assert "12 ventanas · 2 min 00 s evaluados" in body
+        assert "RTT promedio:" in body
+        assert str(window._notebook.select()) == str(window._sec_live)
+    finally:
+        window._root.destroy()
+
+
+def test_componente_responsable_no_dice_unknown_cuando_todo_esta_bien():
+    """Veredicto seguro: el motor deja 'unknown' porque no hay culpable."""
+    from unittest.mock import Mock
+
+    from gnd.models.recommendation import Recommendation
+    from gnd.ui.main_window import MainWindow
+
+    rec = Recommendation(
+        verdict="safe_to_play",
+        headline="Todo normal",
+        explanation=["Todos los diagnosticos son normales."],
+        responsible_component="unknown",
+        score=87,
+    )
+    window = MainWindow(use_case=Mock(), targets=Mock(), params=Mock())
+    try:
+        window._sec_rec.update_state({"recommendation": rec})
+        body = window._sec_rec._body.get("1.0", "end")
+        assert "ninguno (sin problemas detectados)" in body
+        assert "unknown" not in body
+    finally:
+        window._root.destroy()
+
+
+def test_progreso_en_vivo_hacia_el_veredicto():
+    """Barra live muestra progreso: ventanas, mínimo, confianza, tiempo."""
+    from unittest.mock import Mock
+
+    from gnd.application.live_match_monitor import LiveMatchStatus
+    from gnd.ui.main_window import MainWindow
+
+    mon = Mock()
+    mon.supports_live_assessment = True
+    mon.assessment_progress = lambda: (3, 4, 8)
+    status = LiveMatchStatus(
+        state="monitoring", started_at=datetime.now() - timedelta(minutes=1)
+    )
+    text = MainWindow._assessment_progress_text(mon, status)
+    assert "eval 3 ventanas" in text
+    assert "faltan 1 ventana" in text
+    assert "1 min" in text
+
+    mon.assessment_progress = lambda: (9, 4, 8)
+    text = MainWindow._assessment_progress_text(mon, status)
+    assert "veredicto confiable" in text
+
+    mon.supports_live_assessment = False
+    assert MainWindow._assessment_progress_text(mon, status) == ""
+
+
+def test_panel_partida_vacio_y_con_error():
+    """Sin evaluación: estado vacío honesto. Con error: no inventa veredicto."""
+    from unittest.mock import Mock
+
+    from gnd.ui.main_window import MainWindow
+
+    window = MainWindow(
+        use_case=Mock(),
+        targets=Mock(),
+        params=Mock(),
+        live_match_monitor=Mock(is_running=False),
+    )
+    try:
+        empty = window._sec_live._body.get("1.0", "end")
+        assert "Sin evaluación todavía" in empty
+        window._apply_live_assessment_error("db caída")
+        body = window._sec_live._body.get("1.0", "end")
+        assert "ERROR" in body
+        assert "db caída" in body
+        assert "No se muestra veredicto" in body
+        assert "ESTABLE" not in body
+        assert str(window._notebook.select()) == str(window._sec_live)
+    finally:
+        window._root.destroy()
+
+
+def test_boton_assess_solo_activo_con_logs_del_juego():
+    """Sin GameLatencySource no hay base comparable: botón deshabilitado."""
+    from unittest.mock import Mock
+
+    from gnd.application.live_match_monitor import LiveMatchStatus
+    from gnd.ui.main_window import MainWindow
+
+    mon = Mock()
+    mon.is_running = True
+    mon.supports_live_assessment = False
+    mon.status = LiveMatchStatus(state="monitoring")
+    mon.assessment_progress = lambda: (0, 4, 8)
+    window = MainWindow(
+        use_case=Mock(),
+        targets=Mock(),
+        params=Mock(),
+        live_match_monitor=mon,
+    )
+    try:
+        window._poll_live_status()
+        assert str(window._assess_button.cget("state")) == "disabled"
+        mon.supports_live_assessment = True
+        window._poll_live_status()
+        assert str(window._assess_button.cget("state")) == "normal"
+    finally:
+        window._root.destroy()
