@@ -233,3 +233,15 @@ gnd_console_debug.log
 # launcher VBS busca config.toml en CWD (config/__init__.py:354-356) y sin
 # config usa defaults; cada maquina mantiene la suya local.
 config.toml
+
+# Graphify: artefactos locales/transitorios de consultas y rebuilds
+# (sidecars .graphify_*.json, manifest, cache AST de la version nueva).
+# graph.json, GRAPH_REPORT.md y la cache historica ya versionada siguen
+# trackeados a proposito (chore(graphify) explicito); esto solo evita que
+# lo regenerable entre por accidente en un git add amplio.
+graphify-out/.graphify_*.json
+graphify-out/.graphify_*.json.sig
+graphify-out/.graphify_partial.txt
+graphify-out/.needs_update
+graphify-out/manifest.json
+graphify-out/cache/ast/v0.9.105-*/
