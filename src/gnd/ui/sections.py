@@ -21,6 +21,7 @@ from datetime import datetime
 from tkinter import ttk
 from typing import Any
 
+from gnd.models.historical_baseline import TimeSlotBaseline
 from gnd.models.probe_result import ProbeOutcomeKind, ProbeResult
 from gnd.models.recommendation import Recommendation, format_responsible_component
 from gnd.models.traceroute import TracerouteResult
@@ -294,11 +295,47 @@ class RouteAnalysisSection(SectionFrame):
         self._set_body_text("\n".join(lines))
 
 
+def _format_time_slot_baselines(
+    slots: dict[str, TimeSlotBaseline],
+) -> list[str]:
+    """Lineas R3: global vs franja del run (report-only).
+
+    La franja solo muestra su promedio si cumple los mínimos del VO
+    (``uses_time_slot``); si no, ``--`` y fuente ``global (fallback)`` —
+    nunca un promedio con n/días insuficientes presentado como señal.
+    Sin slots devuelve ``[]`` (la sección queda como antes de R3).
+    """
+    if not slots:
+        return []
+    sample = next(iter(slots.values()))
+    lines = [
+        "",
+        f" Baseline por franja ({sample.bucket_label};"
+        " report-only, no afecta score/motor):",
+        f"  Minimos: n>={sample.min_samples} y dias>={sample.min_days};"
+        " debajo de eso, fuente = global.",
+        f"  {'provider':18s} {'global':>10s} {'franja':>10s}"
+        f" {'n':>6s} {'dias':>5s}  fuente",
+        "  " + "-" * 58,
+    ]
+    for provider in sorted(slots):
+        slot = slots[provider]
+        franja = f"{slot.slot_baseline.avg_ms:.1f}ms" if slot.uses_time_slot else "--"
+        fuente = "franja" if slot.uses_time_slot else "global (fallback)"
+        lines.append(
+            f"  {provider:18s} {slot.global_baseline.avg_ms:8.1f}ms"
+            f" {franja:>10s} {slot.slot_baseline.sample_count:6d}"
+            f" {slot.distinct_days:5d}  {fuente}"
+        )
+    return lines
+
+
 class HistoricalComparisonSection(SectionFrame):
     """Seccion 4: comparacion contra baseline historico.
 
     State esperado: dict con 'baselines' (dict[str, HistoricalBaseline])
-    y opcionalmente 'probes' para mostrar actual vs baseline.
+    y opcionalmente 'probes' para mostrar actual vs baseline y
+    'time_slot_baselines' (R3, dict[str, TimeSlotBaseline]).
     """
 
     def __init__(self, master: tk.Misc) -> None:
@@ -326,6 +363,9 @@ class HistoricalComparisonSection(SectionFrame):
                 f" {provider:18s} {b.avg_ms:8.1f}ms"
                 f" {b.stddev_ms:8.1f}ms {b.sample_count:6d}"
             )
+        lines.extend(
+            _format_time_slot_baselines(state.get("time_slot_baselines") or {})
+        )
         actual_probes = state.get("probes")
         if actual_probes:
             lines.append("")

@@ -816,6 +816,10 @@ class MainWindow:
         baselines: dict[str, object] = dict(
             getattr(self._use_case, "last_baselines", {}) or {}
         )
+        # R3: franja horaria del run (report-only), mismo cache sin DB.
+        time_slot_baselines: dict[str, object] = dict(
+            getattr(self._use_case, "last_time_slot_baselines", {}) or {}
+        )
 
         current_state = {
             "recommendation": run.recommendation,
@@ -826,6 +830,7 @@ class MainWindow:
         route_state = {"traceroutes": run.traceroutes}
         hist_state = {
             "baselines": baselines,
+            "time_slot_baselines": time_slot_baselines,
             "probes": run.probes,
         }
         rec_state = {

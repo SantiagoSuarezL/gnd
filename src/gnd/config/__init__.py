@@ -187,12 +187,26 @@ class Lcu(BaseModel):
 
 
 class Thresholds(BaseModel):
+    """Umbrales del motor y del baseline.
+
+    R3 (baseline por franja horaria, report-only): ventana pico diaria
+    ``[baseline_peak_start, baseline_peak_end)`` en formato HH:MM (cruza
+    medianoche si start > end) y mínimos para mostrarla en vez del
+    global: ``baseline_time_slot_min_samples`` probes SUCCESS y
+    ``baseline_time_slot_min_days`` días distintos en la franja.
+    Defaults: 19:00-22:30, n>=10, días>=5. No afecta score/motor.
+    """
+
     packet_loss_warning_pct: float = 1.0
     packet_loss_critical_pct: float = 3.0
     jitter_warning_ms: float = 20.0
     jitter_critical_ms: float = 40.0
     baseline_deviation_factor: float = 2.0
     hop_jump_threshold_ms: float = 40.0
+    baseline_peak_start: str = "19:00"
+    baseline_peak_end: str = "22:30"
+    baseline_time_slot_min_samples: int = 10
+    baseline_time_slot_min_days: int = 5
 
 
 class Database(BaseModel):

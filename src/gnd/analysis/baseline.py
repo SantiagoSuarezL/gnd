@@ -12,6 +12,12 @@ persistido, sin migracion de datos. Quien llama aporta el provider
 legacy y los hosts de cada grupo — este modulo no hardcodea
 conocimiento de ningun juego.
 
+Baseline por franja horaria (R3, report-only): ``compute_time_slot_baseline``
+compara el global contra la franja (ventana pico o su complementaria) que
+contiene al run de referencia. La franja solo es efectiva con mínimos de
+muestras y días distintos; debajo de eso, efectivo = global. No alimenta
+score ni motor en R3 — solo se muestra en Historical Comparison.
+
 Normalizacion del score (§4.2), documentada en codigo (ENGINEERING_PRINCIPLES.md §1.4):
   Cada componente se mapea a un valor 0-100 usando la formula documentada
   en cada funcion normalize_*. El score final es la suma ponderada de estos
@@ -25,7 +31,11 @@ import statistics
 from collections.abc import Collection
 from datetime import datetime, timedelta
 
-from gnd.models.historical_baseline import HistoricalBaseline
+from gnd.models.historical_baseline import (
+    HistoricalBaseline,
+    TimeOfDayWindow,
+    TimeSlotBaseline,
+)
 
 # k por defecto para la regla avg + k*stddev (TECHNICAL_SPEC.md §4.1).
 # Un probe se marca como anomalo si su latencia > avg + DEVIATION_FACTOR * stddev.
@@ -68,31 +78,76 @@ def compute_baseline(
     """
     ref = now or datetime.now()
     cutoff = (ref - timedelta(days=period_days)).isoformat()
+    rows = _fetch_samples(
+        conn,
+        provider,
+        cutoff,
+        legacy_provider=legacy_provider,
+        legacy_hosts=legacy_hosts,
+    )
+    return _baseline_from_samples(provider, period_days, [r[0] for r in rows])
 
+
+def _provider_condition(
+    provider: str,
+    legacy_provider: str | None,
+    legacy_hosts: Collection[str] | None,
+) -> tuple[str, tuple[object, ...]]:
+    """Fragmento SQL de provider (+ alias legacy R1) y sus parámetros."""
     hosts = tuple(dict.fromkeys(h for h in (legacy_hosts or ()) if h))
     if legacy_provider and hosts:
         placeholders = ",".join("?" * len(hosts))
-        rows = conn.execute(
-            f"""SELECT avg_ms FROM probe_results
-               WHERE (provider = ?
-                      OR (provider = ? AND target_ip IN ({placeholders})))
-                 AND outcome = 'SUCCESS'
-                 AND timestamp >= ?
-               ORDER BY timestamp""",
-            (provider, legacy_provider, *hosts, cutoff),
-        ).fetchall()
-    else:
-        rows = conn.execute(
-            """SELECT avg_ms FROM probe_results
-               WHERE provider = ?
-                 AND outcome = 'SUCCESS'
-                 AND timestamp >= ?
-               ORDER BY timestamp""",
-            (provider, cutoff),
-        ).fetchall()
+        return (
+            f"(provider = ? OR (provider = ? AND target_ip IN ({placeholders})))",
+            (provider, legacy_provider, *hosts),
+        )
+    return "(provider = ?)", (provider,)
 
-    samples = [r[0] for r in rows if r[0] is not None]
 
+def _window_condition(
+    window: TimeOfDayWindow, *, inside_peak: bool
+) -> tuple[str, tuple[str, ...]]:
+    """Fragmento SQL ``[start, end)`` (o su complementaria) sobre ``timestamp``."""
+    expr = "strftime('%H:%M', timestamp)"
+    start, end = window.start, window.end
+    if inside_peak:
+        if not window.wraps_midnight:
+            return f"AND ({expr} >= ? AND {expr} < ?)", (start, end)
+        return f"AND ({expr} >= ? OR {expr} < ?)", (start, end)
+    if not window.wraps_midnight:
+        return f"AND ({expr} < ? OR {expr} >= ?)", (start, end)
+    return f"AND ({expr} >= ? AND {expr} < ?)", (end, start)
+
+
+def _fetch_samples(
+    conn: sqlite3.Connection,
+    provider: str,
+    cutoff: str,
+    *,
+    legacy_provider: str | None = None,
+    legacy_hosts: Collection[str] | None = None,
+    window_sql: str = "",
+    window_params: Collection[str] = (),
+) -> list[tuple[float, str | None]]:
+    """Muestras SUCCESS ``(avg_ms, date(timestamp))`` desde el cutoff."""
+    condition, condition_params = _provider_condition(
+        provider, legacy_provider, legacy_hosts
+    )
+    rows = conn.execute(
+        f"""SELECT avg_ms, date(timestamp) FROM probe_results
+           WHERE {condition}
+             AND outcome = 'SUCCESS'
+             AND timestamp >= ?
+             {window_sql}
+           ORDER BY timestamp""",
+        (*condition_params, cutoff, *window_params),
+    ).fetchall()
+    return [(float(r[0]), r[1]) for r in rows if r[0] is not None]
+
+
+def _baseline_from_samples(
+    provider: str, period_days: int, samples: list[float]
+) -> HistoricalBaseline:
     if not samples:
         return HistoricalBaseline(
             provider=provider,
@@ -101,17 +156,79 @@ def compute_baseline(
             stddev_ms=0.0,
             sample_count=0,
         )
-
     avg = statistics.mean(samples)
     # stddev requiere al menos 2 samples; con 1 sample, stddev = 0.
     stddev = statistics.stdev(samples) if len(samples) > 1 else 0.0
-
     return HistoricalBaseline(
         provider=provider,
         period_days=period_days,
         avg_ms=avg,
         stddev_ms=stddev,
         sample_count=len(samples),
+    )
+
+
+def compute_time_slot_baseline(
+    conn: sqlite3.Connection,
+    provider: str,
+    *,
+    period_days: int = 30,
+    window: TimeOfDayWindow,
+    reference: datetime,
+    global_baseline: HistoricalBaseline | None = None,
+    min_samples: int = 10,
+    min_days: int = 5,
+    legacy_provider: str | None = None,
+    legacy_hosts: Collection[str] | None = None,
+) -> TimeSlotBaseline:
+    """Baseline de la franja que contiene a ``reference`` vs global (R3).
+
+    La franja es la ventana pico ``[window.start, window.end)`` si
+    ``reference`` cae en ella, o su complementaria en caso contrario.
+    Solo incluye probes ``SUCCESS`` (nunca ceros por medición fallida,
+    Regla 4.1) dentro de ``period_days`` contados desde ``reference``,
+    con el mismo alias legacy R1 que ``compute_baseline``. Devuelve el
+    VO crudo: ``uses_time_slot`` aplica los
+    mínimos (``min_samples`` muestras y ``min_days`` días distintos);
+    si no se aporta ``global_baseline`` se calcula con la misma
+    referencia para que ambos compartan período.
+    """
+    if min_samples < 1:
+        raise ValueError(f"min_samples debe ser >= 1, fue {min_samples}")
+    if min_days < 1:
+        raise ValueError(f"min_days debe ser >= 1, fue {min_days}")
+    if global_baseline is None:
+        global_baseline = compute_baseline(
+            conn,
+            provider,
+            period_days,
+            now=reference,
+            legacy_provider=legacy_provider,
+            legacy_hosts=legacy_hosts,
+        )
+    cutoff = (reference - timedelta(days=period_days)).isoformat()
+    in_peak = window.contains_moment(reference)
+    window_sql, window_params = _window_condition(window, inside_peak=in_peak)
+    rows = _fetch_samples(
+        conn,
+        provider,
+        cutoff,
+        legacy_provider=legacy_provider,
+        legacy_hosts=legacy_hosts,
+        window_sql=window_sql,
+        window_params=window_params,
+    )
+    slot_baseline = _baseline_from_samples(provider, period_days, [r[0] for r in rows])
+    distinct_days = len({day for _avg, day in rows if day is not None})
+    return TimeSlotBaseline(
+        provider=provider,
+        global_baseline=global_baseline,
+        slot_baseline=slot_baseline,
+        window=window,
+        in_peak=in_peak,
+        distinct_days=distinct_days,
+        min_samples=min_samples,
+        min_days=min_days,
     )
 
 

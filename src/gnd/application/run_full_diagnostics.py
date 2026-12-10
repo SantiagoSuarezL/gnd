@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from gnd.analysis.baseline import compute_baseline
+from gnd.analysis.baseline import compute_baseline, compute_time_slot_baseline
 from gnd.analysis.score import compute_network_score
 from gnd.domain.ports.connection_inspector import ConnectionInspector
 from gnd.domain.ports.database import DatabaseConnectionFactory
@@ -30,7 +30,11 @@ from gnd.models.active_game_server import ActiveGameServerInfo
 from gnd.models.diagnostic_run import DiagnosticRun
 from gnd.models.dns_measurement import DnsOutcome, DnsResolution
 from gnd.models.game_endpoint import GameEndpoint
-from gnd.models.historical_baseline import HistoricalBaseline
+from gnd.models.historical_baseline import (
+    HistoricalBaseline,
+    TimeOfDayWindow,
+    TimeSlotBaseline,
+)
 from gnd.models.network_interface import NetworkInterfaceSnapshot
 from gnd.models.probe_result import ProbeOutcomeKind, ProbeResult
 from gnd.models.traceroute import TracerouteHop, TracerouteResult
@@ -154,6 +158,29 @@ class DiagnosticParams:
     # Por defecto None -> el adaptador lo detecta por si mismo.
     inspect_interface_enabled: bool = False
     default_route_iface_hint: str | None = None
+    # R3: baseline por franja horaria (report-only). Ventana pico diaria
+    # [inicio, fin) HH:MM y mínimos de muestras/días para mostrar la
+    # franja en vez del global. Defaults = decisions del plan R3.
+    baseline_peak_start: str = "19:00"
+    baseline_peak_end: str = "22:30"
+    baseline_time_slot_min_samples: int = 10
+    baseline_time_slot_min_days: int = 5
+
+    def __post_init__(self) -> None:
+        # Fail-fast de config estática (mismo criterio que el builder de
+        # juego en composition_root): una ventana inválida no debe
+        # degradar en silencio a mitad de un run.
+        TimeOfDayWindow(start=self.baseline_peak_start, end=self.baseline_peak_end)
+        if self.baseline_time_slot_min_samples < 1:
+            raise ValueError(
+                "baseline_time_slot_min_samples debe ser >= 1, fue "
+                f"{self.baseline_time_slot_min_samples}"
+            )
+        if self.baseline_time_slot_min_days < 1:
+            raise ValueError(
+                "baseline_time_slot_min_days debe ser >= 1, fue "
+                f"{self.baseline_time_slot_min_days}"
+            )
 
 
 class RunFullDiagnostics:
@@ -219,6 +246,9 @@ class RunFullDiagnostics:
         # de execute() (evita nuevo cross-thread en root.after()). Se
         # setea en execute() al final de la Etapa 5.
         self.last_baselines: dict[str, HistoricalBaseline] = {}
+        # R3: baseline por franja del run (report-only). Mismo ciclo de
+        # vida que ``last_baselines``: cache para la UI sin reabrir DB.
+        self.last_time_slot_baselines: dict[str, TimeSlotBaseline] = {}
 
     def execute(
         self,
@@ -587,6 +617,7 @@ class RunFullDiagnostics:
             extra={"event": "stage.start", "stage": "baseline"},
         )
         baselines: dict[str, HistoricalBaseline] = {}
+        time_slot_baselines: dict[str, TimeSlotBaseline] = {}
         # Pedir una conexion NUEVA aqui (en el hilo del execute) — Regla
         # de Oro 9.1. compute_baseline lee de probe_results. La conn se
         # cierra al terminar la Etapa 5 (read-only, no necesitamos
@@ -620,17 +651,41 @@ class RunFullDiagnostics:
                         baseline_conn,
                         provider=provider,
                         period_days=params.baseline_period_days,
+                        # R3: mismo instante de referencia que la franja
+                        # (started_at del run), para que global y slot
+                        # compartan exactamente el mismo período.
+                        now=started_at,
+                        **legacy_kwargs,  # type: ignore[arg-type]
+                    )
+                    # R3 (report-only): franja del run actual vs global,
+                    # con el mismo alias legacy y la misma conexión.
+                    # NO entra a ``baselines``: score/motor/anomalía
+                    # siguen usando el global sin cambios.
+                    time_slot_baselines[provider] = compute_time_slot_baseline(
+                        baseline_conn,
+                        provider=provider,
+                        period_days=params.baseline_period_days,
+                        window=TimeOfDayWindow(
+                            start=params.baseline_peak_start,
+                            end=params.baseline_peak_end,
+                        ),
+                        reference=started_at,
+                        global_baseline=baselines[provider],
+                        min_samples=params.baseline_time_slot_min_samples,
+                        min_days=params.baseline_time_slot_min_days,
                         **legacy_kwargs,  # type: ignore[arg-type]
                     )
             finally:
                 baseline_conn.close()
         self.last_baselines = baselines  # cache publica para UI
+        self.last_time_slot_baselines = time_slot_baselines
         log.info(
             "stage.finish baseline",
             extra={
                 "event": "stage.finish",
                 "stage": "baseline",
                 "n_baselines": len(baselines),
+                "n_time_slot_baselines": len(time_slot_baselines),
                 "db_available": self._db_factory is not None,
             },
         )

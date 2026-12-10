@@ -917,11 +917,42 @@ pre-partida (Fase 16) sería conjetura.
 formatter/wiring (25); suite unitaria completa verde; ruff/black/vulture
 limpios. Sin tests de integración nuevos (R2 no toca la capa de red).
 
-### R3 — Baseline por franja horaria (primero report-only)
+### R3 — Baseline por franja horaria (primero report-only) — IMPLEMENTADO
 
-Baseline global vs franja pico (p. ej. 19:00–22:30) en Historical Comparison,
-con fallback al global salvo mínimos de corridas/días. Recién con datos
-suficientes se evalúa uso en score/motor. Antecedente visual: `best_hours_to_play`.
+**Problema:** el baseline global promedia todo el día; una franja pico
+(19:00–22:30) sistemáticamente peor queda diluida en el promedio y la
+comparación histórica no distingue "malo para esta hora" de "malo en
+general". Antecedente visual: `best_hours_to_play`.
+
+**Alcance implementado (2026-12-09):**
+
+1. **Ventana y mínimos configurables** (`config.thresholds`):
+   `baseline_peak_start`/`baseline_peak_end` (default `19:00`/`22:30`,
+   formato `HH:MM`, ventana `[start, end)`; cruza medianoche si
+   start > end), `baseline_time_slot_min_samples` (default 10) y
+   `baseline_time_slot_min_days` (default 5). Fail-fast en
+   `DiagnosticParams` si la ventana o los mínimos son inválidos.
+2. **Cálculo** (`analysis/baseline.py::compute_time_slot_baseline` +
+   VOs `TimeOfDayWindow`/`TimeSlotBaseline` en
+   `models/historical_baseline.py`): por provider, baseline de la franja
+   que contiene al run (pico o su complementaria) vs global del mismo
+   período, solo probes `SUCCESS` (nunca 0 por medición fallida, Regla
+   4.1), con el alias legacy R1, y conteo de días distintos. La franja
+   es efectiva solo si cumple ambos mínimos; si no, efectivo = global.
+3. **Superficie**: bloque "Baseline por franja" en Historical
+   Comparison (todos los providers, tras cada run): global vs franja
+   (avg, n, días, fuente `franja`/`global (fallback)`); franja
+   insuficiente se muestra `--`, nunca como señal. Etapa 5 de
+   `RunFullDiagnostics` lo cachea en `last_time_slot_baselines` (misma
+   conexión que el global) y `MainWindow` lo pasa en el state, sin
+   reabrir DB. **Sin cambio de schema; score, motor y anomalía
+   (`avg + 2σ` sobre el global) intactos.** Recién con datos
+   suficientes se evalúa uso en score/motor.
+
+**Verificación:** tests nuevos de ventana (bordes/medianoche), cálculo
+(pico/off-peak, fallback por n y por días, bordes exactos, no-SUCCESS,
+alias legacy, global intacto), validaciones VO/params/config y
+formatter (15+ casos); suite completa verde; ruff/black/vulture limpios.
 
 ### R4 — Burst probe y percentiles de cola (prototipo opt-in)
 

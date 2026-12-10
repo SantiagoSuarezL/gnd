@@ -255,6 +255,17 @@ class TestSqliteThreadingRegla9_1:
             # si hay datos desde un test con historial previo, sample_count > 0.
             assert b.sample_count >= 0
 
+        # R3: la caché de franja se pobla en la misma Etapa 5, por provider,
+        # y sin datos no cumple mínimos (fallback al global en la UI).
+        from gnd.models.historical_baseline import TimeSlotBaseline
+
+        slots = use_case.last_time_slot_baselines
+        assert set(slots) == set(baselines)
+        for _provider, slot in slots.items():
+            assert isinstance(slot, TimeSlotBaseline)
+            assert not slot.uses_time_slot
+            assert slot.global_baseline == baselines[_provider]
+
     def test_factory_create_connection_devuelve_distintas_conns(
         self, factory_db_path: str
     ) -> None:

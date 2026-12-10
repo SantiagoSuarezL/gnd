@@ -494,6 +494,13 @@ def build_run_full_diagnostics() -> (
         packet_loss_critical_pct=settings.thresholds.packet_loss_critical_pct,
         jitter_warning_ms=settings.thresholds.jitter_warning_ms,
         jitter_critical_ms=settings.thresholds.jitter_critical_ms,
+        # R3: ventana pico + mínimos de franja (report-only).
+        baseline_peak_start=settings.thresholds.baseline_peak_start,
+        baseline_peak_end=settings.thresholds.baseline_peak_end,
+        baseline_time_slot_min_samples=(
+            settings.thresholds.baseline_time_slot_min_samples
+        ),
+        baseline_time_slot_min_days=settings.thresholds.baseline_time_slot_min_days,
         # Fase 12a.2: metrica DNS opt-in. Si dns.enabled=False en config,
         # la etapa se salta (sin overhead). Hosts vacios -> el use case
         # cae a la union de grupos Riot de targets como default sensato.
