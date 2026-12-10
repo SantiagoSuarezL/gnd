@@ -7,7 +7,7 @@
 > en detalle completo. Si al cerrar una fase nueva quedan reglas de 3+ fases
 > atrás, las más viejas pasan verbatim a `lessons_learned_archive.md` y se
 > reemplazan por una línea en el índice de archivadas abajo.
-> Hoy: detalle activo = Fase 12b.4 (12b.4.1, 12b.4.2 flake, 12b.4.3 WARP restore, 12b.4.4, 12b.4.5) + Fase 12b.5 (12b.5.1) + Fase 13 (13.1) + Fase 14.0a (14.0a.1 DNS regional).
+> Hoy: detalle activo = Fase 12b.4 (12b.4.1, 12b.4.2 flake, 12b.4.3 WARP restore, 12b.4.4, 12b.4.5) + Fase 12b.5 (12b.5.1) + Fase 13 (13.1) + Fase 14.0a (14.0a.1 DNS regional) + R1 (R1.1 alias legacy genérico, R1.2 selección por provider/familia).
 
 ## Índice de reglas archivadas (Fases 1-9, 12b.1-12b.2, 12b.3)
 
@@ -397,4 +397,69 @@ sobrevive a updates del protocolo y no requiere privilegios. Si el log tiene
 cadencia de ventana (~10 s), mostralo como “promedio de ventana” — no lo
 vendas como medición por paquete. Y si el dato no está fresco, devolvé
 `None`/`--`; nunca inventes latencia.*
+
+---
+
+## Regla de Oro R1.1 [Rename de provider: alias legacy genérico en lectura, sin migración]
+
+**Problema (R1, 2026-12-09):** separar el provider mezclado `riot_public`
+(internacional ~86 ms + CDN local ~17 ms promediados) en
+`riot_international`/`riot_cdn_local` sin perder el histórico: los
+baselines alimentan score y Regla 5, y las filas viejas dicen
+`provider="riot_public"`.
+
+**Decisión:**
+- Rename limpio en escritura (config, targets, specs, motor): ningún
+  probe nuevo persiste el provider viejo.
+- Lectura retrocompatible **sin migración ni reescritura de filas**:
+  `compute_baseline(..., legacy_provider, legacy_hosts)` y
+  `SqliteSeriesDataSource(..., legacy_aliases={nuevo: (legacy, hosts)})`
+  incluyen filas legacy cuyo `target_ip` persistido (el host original,
+  que `RealPingRunner` guarda tal cual) pertenece al grupo nuevo.
+  Sin doble conteo: un host pertenece a un solo grupo.
+- El alias es **genérico**: la capa de aplicación/composition aporta
+  `(provider_legacy, hosts)`; `analysis/` y `visualization/` no
+  hardcodean conocimiento de LoL/Riot (DoD Fase 13 intacto). Hosts
+  vacíos = sin alias (nunca `IN ()`).
+- Fidelidad histórica: re-leer/exportar una corrida vieja sigue
+  mostrando `riot_public`; solo cambia a qué baseline/serie nueva
+  **aporta** al calcularla hoy.
+
+**Regla de Oro:** *Al renombrar/separar un provider (o cualquier clave
+histórica persistida), preferí alias en lectura sobre migración de
+datos: el cálculo recibe `(legacy_key, valores_del_grupo)` como
+parámetro de la capa que conoce el dominio (aplicación/wiring), suma
+las filas legacy que matchean por su valor persistido, y no toca ni
+reescribe el histórico. El módulo de cálculo queda agnóstico del
+juego/dominio concreto. Si el grupo nuevo no tiene hosts configurados,
+el alias simplemente no suma nada.*
+
+---
+
+## Regla de Oro R1.2 [Selección de endpoint por provider/familia, nunca por orden de lista]
+
+**Problema (R1):** el traceroute de juego tomaba `endpoints[0]` y el
+motor `_get_probe` el **último** del provider — con dos hosts bajo un
+mismo provider, ping de reglas y ruta podían medir cosas distintas
+según el orden de la lista de config.
+
+**Decisión:**
+- Contrato R1: **un endpoint efectivo por `(provider, family)`** en
+  los proxies públicos. La selección es explícita por provider +
+  familia (`_select_game_traceroute_endpoint`), no posicional.
+- Sin endpoint del provider buscado **no hay sustitución silenciosa**
+  por otro rol (CDN local nunca reemplaza al internacional como
+  proxy/traceroute).
+- Módulos no-Riot (Valorant, `valorant_public`): se conserva el
+  comportamiento histórico de primer endpoint no-CDN — el fallback es
+  por exclusión del rol que no debe sustituir, no por posición.
+
+**Regla de Oro:** *Cuando varios endpoints comparten un rol pero
+distinta señal (internacional vs CDN, v4 vs v6), seleccioná por
+`(provider, family)` explícito y tratá la ausencia como ausencia
+(sin fallback al otro rol disfrazado de equivalente). El orden de la
+lista de configuración nunca debe cambiar qué se mide: si cambiarlo
+cambia el resultado, la selección está mal. Un segundo target bajo el
+mismo `(provider, family)` exige selección por target/rol, no volver
+al orden posicional.*
 

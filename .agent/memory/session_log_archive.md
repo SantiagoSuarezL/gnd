@@ -720,3 +720,83 @@ por API local** (LCU sin campo ping; LCD `https://127.0.0.1:2999` sin `ping`;
 **Rotación:** la sesión anterior (fix lockfile + análisis UDP/ENet + revisión Opción B) se comprimió a HISTORIAL y su detalle
 verbatim pasó a `session_log_archive.md`.
 
+---
+
+### Sesión 2026-12-03 — Assessment en vivo sin falsos positivos (Fase 16.1 + Fase A "Partida", ventana abierta, progreso en vivo)
+
+**Objetivo cumplido: el assessment de 120 s no produce veredictos falsos. La evaluación de la partida es una pantalla propia ("Partida") con ventana abierta (no corta a los 120 s), sin score inventado, sin schema change, sin provider nuevo, sin tocar `_rule5` ni `evaluate_recommendation`. Suite: 1109 unit + 17 integration.**
+
+**1) Diagnóstico del problema (review + verificación en código).**
+- `evaluate_recommendation` (recommendations/engine.py) compara `riot_game_server` contra `HistoricalBaseline` ICMP/TCP vía `_rule5` con umbral **2x**. `_is_unmeasured` protege contra probes sin medición, pero un probe **medido** contra baseline de otra base de medición sigue disparando.
+- Latencia in-game (netlog/netstats de LoL) **no es ICMP/TCP**: el game server no responde ICMP (`stats is None`, `TIMEOUT`), por eso Opción B. Comparar RTT de cliente contra baseline ICMP/TCP producía `no_ranked` falso.
+- `evaluate_recommendation` devuelve `score=0` placeholder; score real solo `compute_network_score` (pesos 35/25/20/15/5 + renormalización). `LiveMatchStatus` no expone progreso/cobertura. `LiveMatchSession` persiste solo al final limpio y `precision_tier` hardcodeado `"exact_ip"`. `_VERDICT_SAFE` pone `responsible="unknown"`.
+- Review completo entregado en español (P0/P1/P2 + UI con skill `impeccable`). Planteo original rechazado porque tenía 6 errores P0 (fake ya existía; campos inexistentes; falso `_rule5`; `score=0`; renormalización; sin progreso).
+
+**2) Fase 16.1 — núcleo `LiveAssessment`, separado de `Recommendation`.**
+- `models/live_assessment.py` — VO `frozen`, `LiveAssessment`, `LiveAssessmentVerdict`, `LIVE_ASSESSMENT_VERDICTS`. Veredictos `sin_datos | insuficiente | estable | riesgo | no_ranked`. **No genera score; nunca alimenta `compute_network_score`; no es `Recommendation`.** `__post_init__` exhaustivo: coverage `windows/expected`; spike_ratio `n/windows`; `windows==0` ⇒ `sin_datos`/`no_ranked` + métricas `None`; `avg<=max`; `started<=ended`; `reasons` no vacío; `baseline_avg` > 0 + sesiones; `baseline_avg<=max...`. Inmutabilidad Protocolo 5.
+- `application/live_assessment.py` — `LiveAssessmentConfig` (duration 120, window 10, poll 2, min_windows 4, confident 8, min_coverage 0.5, RTT in-game 130/200, jitter 20/40 (duro 80), loss 1/3 + ratios 10%/30%, picos 150 + avg×1.5 + baseline×1.5, picos 15%/30%, baseline 3 + 1.5x/2x, **max_duration 3600**; validación de orden); `assess_live_match()` puro; `collect_live_samples()` (dedup `game_time_ms` o `observed_at`+`rtt_ms`, deadline `monotonic`, `sleep`/`cancel` inyectables, `latest` nunca propaga); `_dedupe`, `_sample_key`, `_live_baseline`, `_coverage_suffix`. kwargs nuevos con default `None`. EP §1.2 + §1.4.
+- `models/__init__.py` + `application/__init__.py` exports.
+- **Misma base de medición**: baseline = mediana `LiveMatchSession.latency_avg_ms` (≥3 sesiones, `samples_count>0`, `list_recent(50)`); 2x vs 1.5x **solo** RTT-cliente vs RTT-cliente. Nunca `HistoricalBaseline`. `caution = max(abs, baseline×1.5)`, `bad = max(abs, baseline×2)`. Un jugador con RTT estable alto no ve picos.
+- **Condiciones sostenidas**: `no_ranked` solo con ≥8 ventanas + cobertura + proporción: RTT avg ≥ bad; loss `loss_ratio_bad` (30%) o `loss_windows>=2`+mediana≥3; picos ratio ≥30%; jitter avg ≥80; `connectivity_ok is False`. **Pico aislado severo (max ≥ 2× bad, ej. 400 ms) → `riesgo`, nunca `no_ranked`.** `connectivity_ok is None` no penaliza. `estable`/`no_ranked` exigen ≥8 ventanas (+cobertura ≥0.5); `riesgo` desde 4; `insuficiente` <4.
+- `evaluate_recommendation` y `_rule5` **no se tocan**. Conectividad separada de latencia. Sin provider nuevo. `models/` sin infraestructura. Sin schema change. Lectura pasiva read-only de logs. Vulture limpio (sin whitelist nueva).
+
+**3) `LiveMatchMonitor`.**
+- `assess_match() -> LiveAssessmentSnapshot` (`overall` + `recent` los últimos 120 s si la partida >1.5×; `VERDICT_SEVERITY`; `verdict` = peor; validación). `_connectivity_signal`, `_within_max_window`, `_observed_duration`, `_tail_window`, `_recent_sessions` (EP §1.2 repo roto→sin baseline). kwarg `assessment_config`.
+- Buffer `deque(maxlen=max(24, round(max_duration/window)))` (360); **ventanas únicas** (`game_time_ms` o mtime); `_append_sample`; clear + `last_window_key=None` al iniciar partida; **no segunda lectura de `GameLatencySource`** (no compite con el tail); solo se bufferizan muestras de logs (ICMP no contamina la base). `_filter_recent` reemplazado. `assess_recent` renombrado `assess_match`. `supports_live_assessment`. `assessment_progress()`.
+- `_within_max_window` tope 1 h + dato viejo→`[]`; `_observed_duration` = max(N×window, span+window, clamp); `_tail_window` estricto `>`.
+- **Ventana abierta** (respuesta al usuario): la ventana arranca en la primera ventana y termina al pulsar; no corte a 120 s; "mínimo 120 s" sigue siendo criterio de confianza no techo; duración real mostrada; huecos→cobertura<100%; `max_duration_seconds`. Corrección post-review `_coverage_suffix`, cases 3/4 re-texto; `LiveAssessment` docstring.
+- `composition_root`: repo + `game_latency_source` + probe sin cambios; `assessment_config` default.
+
+**4) Fase A — UI (Tkinter, `ui/sections.py` patterns, `ui/theme.py`).**
+- Nuevo `ui/live_result_section.py` `LiveResultSection(SectionFrame)` + `format_live_assessment` + `format_duration`. Pestaña **Partida** (después de Current Status), estado vacío, `--` siempre que `None`, colores `SUCCESS/WARNING/DANGER/FG_DIM`, veredicto efectivo, `Por qué` + `Por qué (últimos 120 s)`, `show_error`, "Últimos 120 s registrados".
+- `MainWindow`: botón **"Evaluar partida"** (antes "Evaluar 120 s"), habilitado `monitoring|disconnected|finished` + `supports_live_assessment`, disabled mientras `_assessment_in_flight`; **worker thread + `root.after(0)`** (tkinter solo en main loop; no UI desde worker); línea live + pestaña; auto-select pestaña; error sin veredicto inventado; `LiveAssessmentSnapshot`.
+- **Progreso en vivo** `_assessment_progress_text`: `eval N ventanas · faltan N (ventana|ventanas)` / `mínimo ok · veredicto confiable en 8` / `veredicto confiable` + tiempo `format_duration`; vacío si no hay logs o no en partida.
+- `sections._fmt_responsible`: `unknown`→`ninguno (sin problemas detectados)` si `safe_to_play`, `sin determinar` si no; CurrentStatus + Recommendations.
+- **Sin score en panel live**; no se persiste el veredicto (usuario eligió no persistir); **sin schema change**; no `LiveMatchStatus` progress field.
+
+**5) Fase A original (correcciones del review, no re-implementadas).** No se inventa; no `score=0`; no `Recommendation` live; progreso honesto; persistencia diferida; separación.
+
+**6) Tests.** +`tests/test_live_assessment.py`, +`tests/test_live_result_section.py`, +monitor `assess_match`, +UI; `pytest tests/ -q` **1109 passed, 17 deselected**; `pytest tests/ -m integration -q` **17 passed**; `ruff check .` + `black --check .` limpios; `vulture` limpio (whole repo; `vulture <files>` aislado da falsos positivos de API pública/entry point; `collect_live_samples`, `MainWindow`, `_targets`, `_params` falsos). **Sin commits.**
+
+**7) Validación REAL del usuario (no mocks).** Pruebas en partida: 12 ventanas/120 s **100 ms máx 102 jitter 3 loss 0**; luego **ESTABLE 32 ventanas 5 min 22 s RTT 73.2 máx 78 jitter 2.5 loss 0 picos 0**, últimos 120 s 73.9/76, `Por qué: 32 ventanas en 322 s...`; botón, pestaña, resto del flujo OK; segundo diagnóstico pre-partida 87/100 safe `unknown`. Coincide con el RTT in-game.
+
+**Rotación (PROTOCOLO_SALIDA):** sesión previa (Fase 16 / Opción B honesta, 2026-11-30) comprimida a 1-3 líneas en HISTORIAL y detalle verbatim a `session_log_archive.md`. No se agregaron Reglas de Oro. `tech_stack`/`roadmap` actualizados si aplica. Ediciones de `.agent/memory/*` solo con `edit`/`write`, sin PowerShell. **Sin commits.**
+
+---
+
+### Sesión 2026-12-09 — Plan de Mejoras de Run Diagnostics R1-R5 (solo planificación y docs, sin código)
+
+**Objetivo cumplido: plan cerrado para reforzar `Run Diagnostics` (pre-partida) sin tocar el assessment en vivo de Fase 16.1. R1 es la prioridad y quedó especificada para implementar en una sesión siguiente, solo con autorización explícita. Sin cambios de código, sin tests ejecutados en esta sesión, sin commits.**
+
+**1) Análisis previo (Graphify + lectura de código, solo lectura).**
+- Hallazgo central R1: `riot_public` mezcla `auth.riotgames.com` (internacional vía Cloudflare) y `lol.secure.dyn.riotcdn.net` (CDN local). El baseline promedia ambos y `_get_probe` toma el último del provider, mientras traceroute toma el primero: ping de reglas y ruta quedan inconsistentes.
+- Burst/percentiles: `ParsedPing` ya conserva RTTs individuales, pero `LatencyStats` no tiene p95/p99 y Windows no permite intervalar el `ping` nativo a 150 ms.
+- Bufferbloat: SpeedTest existente corre después del diagnóstico justamente para no interferir; una prueba bajo carga debe ser caso de uso separado y opt-in.
+- Baseline por franja: ya existe antecedente visual `best_hours_to_play`, pero el baseline del motor no segmenta por hora.
+- Correlación pre/live: viable sin schema nuevo con `RunHistoryReader` + `LiveMatchSessionRepository`; aún no implementada.
+- Export: `unknown` crudo confirmado en `export/markdown_renderer.py` y en el agregado de `reports/composer.py`.
+
+**2) Decisiones R1 cerradas.**
+- Providers: `riot_international` (auth) y `riot_cdn_local` (riotcdn); `riot_game_server` intacto. Sin tocar `RealPingRunner`.
+- Config: campos `riot_cdn_local`, `riot_international`, `riot_cdn_local_ipv6`, `riot_international_ipv6` (rename limpio; defaults = hosts actuales). Consumidores incluidos: `DiagnosticTargets`, fallback sin módulo, etapa DNS, detector anti-telemetría por unión de hosts, `ValorantModule` por unión bajo `valorant_public` sin cambio observable, visualización con default `riot_international`.
+- Baseline retrocompatible **en lectura, sin migración de datos**: filas legacy `provider="riot_public"` se asignan por `target_ip` persistido a su grupo nuevo. Alias genérico en el cálculo (la aplicación aporta provider legacy + hosts); aplica a baseline y a lecturas visuales por provider. Sin doble conteo.
+- Motor/traceroute: Reglas 4/5 evalúan `riot_international` (o game server medible) contra su baseline propio; `riot_cdn_local` no es proxy y no dispara Regla 4/5 en R1. Traceroute selecciona `riot_international` por familia, sin fallback al CDN para LoL. Contrato R1: un endpoint efectivo por `(provider, family)`.
+- Helper compartido `format_responsible_component(component, verdict=None)` junto a `RESPONSIBLE_COMPONENTS` en `models/recommendation.py`; DB sigue guardando `unknown` canónico. En reportes periódicos se normaliza **cada run con su veredicto antes** de contar el agregado.
+- Segundo target de Miami fuera de Cloudflare: fuera de R1 hasta verificación empírica DNS/ASN/ruta (Regla 14.0a.1).
+
+**3) Docs actualizados (sin archivo nuevo en `docs/`).**
+- `docs/IMPLEMENTATION_PLAN.md` — sección “Mejoras de Run Diagnostics (post-Fase 15/16.1, pre-Fase 16)” con R1 detallado (alcance + Definition of Done) y R2-R5 resumidas, antes de Fase 16.
+- `docs/TECHNICAL_SPEC.md` — §§1, 2.2, 3 (regla clave + lectura legacy), 4.1 (alias legacy), 5 (proxy = `riot_international`) y 6 (config nueva).
+- `docs/ARCHITECTURE.md` §4 y `README.md` — taxonomía de tres providers.
+- `PRD.md`/`ENGINEERING_PRINCIPLES.md` sin cambios. Las menciones restantes a `riot_public` en docs son legacy/históricas intencionales.
+
+**4) DoD de R1 incluye revisión de Vulture.** Tras los tests al implementar: grep de `riot_public` en `src/` + revisar `[tool.vulture]` en `pyproject.toml` (verificado en esta sesión: hoy no contiene literales del provider). Solo whitelist si hay falso positivo genuino (Protocolo 35); código muerto real se borra. Cierre R1 exige suite verde + ruff/black/vulture repo completo.
+
+**5) R2-R5 quedan planificadas, no implementadas.** R2 correlación histórica report-only (ventana 15 min, sin predicción); R3 baseline por franja primero report-only con fallback y mínimos; R4 burst/percentiles prototipo opt-in (solo internacional; p95/max; limitación Windows); R5 bufferbloat experimental separado y opt-in.
+
+**6) Verificación de esta sesión.** Solo se editaron documentos de planificación (`docs/*`, `README.md`) y memoria. No se ejecutaron pytest/ruff/black/vulture (sin cambios de código; la verificación completa queda en el DoD de R1). Las consultas Graphify generaron artefactos untracked en `graphify-out/`; el stamp tracked fue restaurado. **Sin commits.**
+
+**Rotación (PROTOCOLO_SALIDA):** sesión 2026-12-03 (Fase 16.1 + Fase A “Partida”) quedó comprimida en HISTORIAL y su detalle verbatim pasó a `session_log_archive.md`. No se agregaron Reglas de Oro. `INDEX.md`/`roadmap.md`/`tech_stack.md` actualizados en este cierre. Ediciones de `.agent/memory/*` solo con `edit`/`write`, sin PowerShell.
+
+**Pendiente para la próxima sesión:** implementar R1 solo si el usuario lo autoriza. Ojo: los docs ya describen el comportamiento objetivo (`riot_international`/`riot_cdn_local`); el código todavía usa `riot_public` hasta implementar R1.
+

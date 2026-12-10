@@ -2,6 +2,8 @@
 
 ## Stack Actual (Fase 0-11 completadas)
 
+> Mejoras de Run Diagnostics R1-R5 (2026-12-09): **R1 IMPLEMENTADO** — el código usa providers separados `riot_international`/`riot_cdn_local` con baseline/visualización legacy en lectura (alias genérico, sin migración); `riot_public` solo queda como provider legacy histórico en filas viejas. R2-R5 siguen planificadas — ver `docs/IMPLEMENTATION_PLAN.md` §“Mejoras de Run Diagnostics”. Donde abajo se menciona `riot_public` en notas históricas de fases viejas, es el comportamiento de esa fase.
+>
 > Post-Fase 13 (sesión 1): bug `config.toml` de Fase 0 fixeado. `GndSettings.load()`
 > ahora usa `TomlConfigSettingsSource` via `settings_customise_sources`
 > + subclass dinámica en `load()` (pydantic-settings v2 no carga TOML
@@ -98,7 +100,7 @@ src/gnd/
 - **Rotación a medianoche:** `TimedRotatingFileHandler(when='midnight', backupCount=N)` reemplazó a `FileHandler`. Rotación automática a las 00:00 sin reiniciar la UI.
 - **Retención automática:** `backupCount=config.Logging.retention_days` (default 30) purga logs más viejos que N días en cada rotación.
 
-**Suite de tests:** 1109 unitarios + 17 integration (post-Fase 16.1 + Fase A 2026-12-03; assessment en vivo `LiveAssessment`, pestaña Partida, ventana abierta, progreso; post-Fase 16 / Opción B RTT real).
+**Suite de tests:** 1125 unitarios + 17 integration (post-R1 2026-12-09; providers Riot separados + alias legacy + helper `unknown`; post-Fase 16.1 + Fase A 2026-12-03 assessment en vivo).
 
 ---
 
@@ -110,7 +112,7 @@ src/gnd/
 
 1. **Separación estricta `models/` vs `domain/`** — ningún archivo en `models/`/`domain/` importa `psutil`, `sqlite3`, `subprocess`, `socket`. (Ref: 1.3)
 2. **Ningún resultado de red es excepción** — `ProbeOutcomeKind = SUCCESS | FILTERED | UNREACHABLE | TIMEOUT`. `FILTERED` se excluye de baseline/score.
-3. **Separación `riot_public` vs `riot_game_server`** — providers distintos en BD, baseline, motor de recomendación.
+3. **Separación `riot_international` vs `riot_cdn_local` vs `riot_game_server`** — providers distintos en BD, baseline, motor de recomendación (R1). Solo `riot_international` es proxy de Reglas 4/5; el CDN no dispara. Filas históricas `riot_public` se asignan en lectura por `target_ip` a su grupo (alias genérico en `analysis/baseline.py` + `visualization/queries.py`, aportado por la aplicación).
 4. **Explicación obligatoria en recomendación** — `Recommendation.explanation: list[str]` nunca vacío.
 5. **Inmutabilidad por defecto** — todos los modelos `@dataclass(frozen=True)`.
 6. **Dependency Injection por constructor** — Protocol por `__init__`, wiring único en `composition_root`.
