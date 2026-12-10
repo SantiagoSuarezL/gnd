@@ -438,6 +438,37 @@ class SpeedTest(BaseModel):
     timeout_seconds: int = 120
 
 
+class Bufferbloat(BaseModel):
+    """Configuración de bufferbloat bajo carga controlada (R5).
+
+    Mide reposo → carga (ookla concurrente) → recuperación con pings
+    al gateway y al internacional. Report-only experimental: no
+    persiste, no toca score/motor/veredicto.
+
+    `enabled=False` por default (mismo patrón opt-in que speed test
+    y WARP): el botón y la pestaña solo se habilitan si el usuario
+    setea `bufferbloat.enabled=true` en su config. Requiere además
+    `ookla-speedtest` en PATH; sin él, la medición devuelve
+    `sin_datos` con explicación (nunca crash).
+
+    Los umbrales del grado son provisorios y configurables:
+    `moderate_delta_ms`/`high_delta_ms` son el delta de promedio
+    (carga - reposo) a partir del cual el grado es moderado/alto.
+    `samples_per_phase=10`: muestras de las fases reposo y
+    recuperación (con el ping nativo de Windows, ~1s entre
+    muestras, ~10s por fase). La fase bajo carga se muestrea en
+    batches de la mitad hasta que la carga termina (ookla dura
+    ~30s descarga+subida: un batch fijo quedaría corto, hallazgo
+    de la validación in-vivo de R5). Total típico: ~1-2 minutos.
+    """
+
+    enabled: bool = False
+    samples_per_phase: int = 10
+    ping_timeout_ms: int = 1000
+    moderate_delta_ms: float = 10.0
+    high_delta_ms: float = 30.0
+
+
 # ---------------------------------------------------------------------------
 # Settings raiz
 # ---------------------------------------------------------------------------
@@ -458,6 +489,7 @@ class GndSettings(BaseSettings):
     reports: Reports = Reports()
     warp_comparison: WarpComparison = WarpComparison()
     speed_test: SpeedTest = SpeedTest()
+    bufferbloat: Bufferbloat = Bufferbloat()
 
     model_config: ClassVar[SettingsConfigDict] = SettingsConfigDict(
         env_prefix="GND_",

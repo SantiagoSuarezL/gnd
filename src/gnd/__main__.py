@@ -44,7 +44,9 @@ def main() -> None:
     # Import local: el import de UI debe fallar tarde (no en import-time
     # del paquete) si tkinter no esta disponible en un entorno headless.
     from gnd.composition_root import (
+        build_bufferbloat_use_case,
         build_live_match_monitor,
+        build_load_generator,
         build_notifier,
         build_pre_match_correlation,
         build_report_pipeline,
@@ -94,6 +96,14 @@ def main() -> None:
             diagnostics_use_case=use_case,
             speed_test_controller=speed_test_controller,
         )
+    # R5: bufferbloat bajo carga controlada (report-only experimental).
+    # Reusa el controller de speed test como fuente de carga (ookla);
+    # el caso de uso solo se construye si está habilitado en config.
+    bufferbloat_use_case = None
+    if settings.bufferbloat.enabled:
+        bufferbloat_use_case = build_bufferbloat_use_case(
+            build_load_generator(speed_test_controller)
+        )
     # Fase 15.5: monitor en vivo (daemon). Construcción condicional: si
     # settings.lcu.enabled=False o el juego no es LoL, devuelve None y la
     # UI deshabilita el toggle (backwards-compat).
@@ -117,6 +127,8 @@ def main() -> None:
         speed_test_settings=settings.speed_test,
         live_match_monitor=live_match_monitor,
         pre_match_correlation=pre_match_correlation,
+        bufferbloat_use_case=bufferbloat_use_case,
+        bufferbloat_settings=settings.bufferbloat,
     )
     window.run()
 

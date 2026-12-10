@@ -995,12 +995,67 @@ validaciones de params/config, formatter y `execute()` e2e con DB real
 (count reemplazado, un solo probe, cachés pobladas); suite completa
 verde; ruff/black/vulture limpios.
 
-### R5 — Bufferbloat bajo carga controlada (experimental, separado)
+### R5 — Bufferbloat bajo carga controlada (experimental, separado) — IMPLEMENTADO
 
-Caso de uso opt-in separado (no dentro del run normal): reposo/carga/
-recuperación con pings al gateway y al internacional bajo carga
-controlada. Validar falsos negativos (carga fija baja en enlaces anchos) y
-ensayar contra una carga real conocida antes de confiar en el resultado.
+**Problema:** el diagnóstico normal mide la red en reposo; si el
+router/ISP acumula buffer bajo carga (bufferbloat), la latencia en
+partida se dispara aunque el reposo se vea perfecto. R5 mide esa
+suba de forma aislada y opt-in, sin contaminar el run normal.
+
+**Alcance implementado (2026-12-09) — decisiones cerradas con el usuario:**
+
+1. **Fuente de carga: ookla concurrente.** Un puerto nuevo
+   (`domain/ports/load_generator.py::LoadGenerator`/`LoadHandle`)
+   abstrae la carga; el adapter real (`OoklaLoadGenerator`) reusa el
+   `SpeedTestController` existente corriendo en background mientras
+   se mide la fase bajo carga, y `finish()` hace join antes de
+   medir la recuperación. Ookla satura el enlace real (no una tasa
+   fija baja que en enlaces anchos ni rozaría el buffer: el falso
+   negativo que la spec mandataba validar) y su throughput
+   alcanzado se muestra como evidencia de que hubo carga de verdad.
+   Sin binario en PATH: resultado `sin_datos` con explicación,
+   nunca crash (Regla 12b.2.1).
+2. **Medición:** ping al gateway (`local`) y al `riot_international`
+   IPv4 efectivo (primer host del grupo; sin grupo no hay target —
+   nunca sustitución por el CDN, R1.2), 10 muestras por target en
+   reposo/recuperación (configurable), en paralelo dentro de cada
+   fase. Fases: reposo → carga → recuperación. La fase bajo carga
+   se muestrea en batches cortos (mitad de `samples_per_phase`)
+   **hasta que la carga termina** y se mergea en una sola fase:
+   corrección tras la validación in-vivo (un batch fijo de ~10 s
+   cubría solo el arranque de la descarga de ookla; la subida y su
+   cola drenando contaminaban la recuperación — medido: recovery
+   avg=235 ms con la carga ya cortada). El último batch puede
+   incluir muestras posteriores al fin de la carga (cola
+   drenando); eso se avisa en la explicación. La rampa inicial de
+   ookla queda incluida en las primeras muestras bajo carga.
+3. **Grado experimental provisorio, report-only:** por target, delta
+   de promedio carga−reposo (nunca 0 por fase fallida, Regla 4.1;
+   p95 por fase nearest-rank reutilizando R4, ausente sin RTTs
+   plomados). Umbrales configurables (`config.bufferbloat`,
+   default moderado ≥10 ms / alto ≥30 ms de delta). El grado global
+   es el peor target; con carga fallida/no disponible es
+   `sin_datos` aunque haya números. La UI distingue origen local
+   (gateway: Wi-Fi/router) vs aguas arriba (internacional: ISP/ruta)
+   y avisa si la latencia no volvió al reposo tras cortar la carga.
+4. **Superficie separada:** botón "Bufferbloat" + pestaña on-demand
+   (`config.bufferbloat.enabled`, default apagado), controller en
+   thread daemon (patrón Speed Test). **Sin persistencia, sin
+   cambio de schema; score, motor, baselines y veredicto intactos.**
+   Durante la medición se bloquea si hay otra medición invasiva en
+   curso (diagnóstico/WARP/speed test), porque competiría por el
+   mismo enlace que se pretende saturar de forma controlada.
+
+**Verificación:** tests nuevos de análisis puro (stats por fase,
+p95/ausencias, bordes de clasificación, overall), VOs/config/
+formatter, caso de uso con fakes (orden de fases con la carga
+activa solo en la central, sin CDN, carga no disponible/fallida al
+arrancar y durante, recuperación tras el join, targets ausentes),
+adapter real sobre controller fake y wiring del builder;
+suite completa y ruff/black/vulture (ver session_log al cierre).
+**Pendiente de validación in-vivo:** ensayar contra una carga real
+conocida y revisar falsos negativos antes de confiar en el grado;
+recién con eso se evalúa persistencia o uso en score/motor.
 
 ---
 

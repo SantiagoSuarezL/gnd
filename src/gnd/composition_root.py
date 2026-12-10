@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from gnd.application.bufferbloat import BufferbloatConfig, BufferbloatUseCase
 from gnd.application.live_match_monitor import (
     LiveMatchConfig,
     LiveMatchMonitor,
@@ -53,6 +54,7 @@ from gnd.domain.ports.game_latency_source import GameLatencySource
 from gnd.domain.ports.live_match_session_repository import (
     LiveMatchSessionRepository,
 )
+from gnd.domain.ports.load_generator import LoadGenerator
 from gnd.domain.ports.notifier import DesktopNotifier
 from gnd.domain.ports.run_history_reader import RunHistoryReader
 from gnd.domain.ports.speed_test_controller import SpeedTestController
@@ -63,6 +65,7 @@ from gnd.network.lockfile_discovery import RealLockfileReader
 from gnd.network.lol_game_log_latency import LolGameLogLatencySource
 from gnd.network.real_connectivity_probe import RealConnectivityProbe
 from gnd.network.real_dns_resolver import RealDnsResolver
+from gnd.network.real_load_generator import OoklaLoadGenerator
 from gnd.network.real_network_interface_inspector import (
     RealNetworkInterfaceInspector,
 )
@@ -391,6 +394,43 @@ def build_speed_test_comparison(
     return SpeedTestComparisonUseCase(
         diagnostics_use_case=diagnostics_use_case,
         speed_test_controller=speed_test_controller,
+    )
+
+
+def build_load_generator(
+    speed_test_controller: SpeedTestController,
+) -> LoadGenerator:
+    """Construye el LoadGenerator de R5 sobre el controller de speed test.
+
+    La carga es el propio ookla corriendo en background: satura el
+    enlace real y su resultado (throughput) es la evidencia de que
+    la saturación existió. Si el binario falta, `available=False` y
+    `start()` lanza LoadError — el wiring nunca crashea (EP §1.2).
+    """
+    return OoklaLoadGenerator(speed_test_controller)
+
+
+def build_bufferbloat_use_case(
+    load_generator: LoadGenerator,
+) -> BufferbloatUseCase:
+    """Construye el caso de uso de bufferbloat (R5, report-only).
+
+    `RealPingRunner` propio (stateless, thread-safe): la medición
+    de R5 no pasa por RunFullDiagnostics ni persiste nada. Los
+    parámetros vienen de `settings.bufferbloat`; validación
+    fail-fast en BufferbloatConfig (config estática mal formada).
+    """
+    settings = get_settings()
+    bb = settings.bufferbloat
+    return BufferbloatUseCase(
+        ping_runner=RealPingRunner(),
+        load_generator=load_generator,
+        config=BufferbloatConfig(
+            samples_per_phase=bb.samples_per_phase,
+            ping_timeout_ms=bb.ping_timeout_ms,
+            moderate_delta_ms=bb.moderate_delta_ms,
+            high_delta_ms=bb.high_delta_ms,
+        ),
     )
 
 

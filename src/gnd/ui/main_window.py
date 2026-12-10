@@ -25,6 +25,7 @@ from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from gnd.application.bufferbloat import BufferbloatUseCase
 from gnd.application.live_assessment import LiveAssessmentSnapshot
 from gnd.application.live_match_monitor import LiveMatchMonitor, LiveMatchStatus
 from gnd.application.pre_match_correlation import PreMatchCorrelationUseCase
@@ -38,6 +39,7 @@ from gnd.application.speed_test_comparison import (
     SpeedTestComparisonUseCase,
 )
 from gnd.application.warp_comparison import WarpComparisonParams, WarpComparisonUseCase
+from gnd.config import Bufferbloat as BufferbloatSettings
 from gnd.config import Notifications
 from gnd.config import SpeedTest as SpeedTestSettings
 from gnd.config import WarpComparison as WarpComparisonSettings
@@ -45,12 +47,15 @@ from gnd.domain.ports.notifier import DesktopNotifier
 from gnd.domain.ports.speed_test_controller import SpeedTestController
 from gnd.domain.ports.warp_controller import WarpController
 from gnd.export import render_run_to_markdown
+from gnd.models.bufferbloat import BufferbloatResult
 from gnd.models.diagnostic_run import DiagnosticRun
 from gnd.models.pre_match_correlation import PreMatchCorrelationReport
 from gnd.models.speed_test import SpeedTestComparisonResult
 from gnd.models.warp_comparison import WarpComparisonResult
 from gnd.notifications.run_formatter import build_run_notification
 from gnd.reports.scheduler import ReportsScheduler
+from gnd.ui.bufferbloat_controller import BufferbloatController
+from gnd.ui.bufferbloat_section import BufferbloatSection
 from gnd.ui.charts_section import ChartsSection
 from gnd.ui.controller import DiagnosticsController
 from gnd.ui.live_result_section import LiveResultSection, format_duration
@@ -263,6 +268,8 @@ class MainWindow:
         speed_test_settings: SpeedTestSettings | None = None,
         live_match_monitor: LiveMatchMonitor | None = None,
         pre_match_correlation: PreMatchCorrelationUseCase | None = None,
+        bufferbloat_use_case: BufferbloatUseCase | None = None,
+        bufferbloat_settings: BufferbloatSettings | None = None,
     ) -> None:
         self._use_case = use_case
         self._targets = targets
@@ -316,6 +323,12 @@ class MainWindow:
         # existe pero su botón queda deshabilitado.
         self._pre_match_correlation = pre_match_correlation
         self._correlation_in_flight = False
+        # R5: bufferbloat bajo carga controlada (report-only experimental).
+        # None = feature desactivada (settings.bufferbloat.enabled=False o
+        # caller no pasó kwargs): botón deshabilitado, pestaña vacía.
+        self._bufferbloat_use_case = bufferbloat_use_case
+        self._bufferbloat_settings = bufferbloat_settings
+        self._last_bufferbloat_result: BufferbloatResult | None = None
         self._controller = DiagnosticsController(
             use_case=use_case,
             targets=targets,
@@ -354,6 +367,15 @@ class MainWindow:
                 on_progress=self._on_speed_test_progress,
                 on_result=self._on_speed_test_result,
                 on_error=self._on_speed_test_error,
+            )
+        # Controller de bufferbloat (solo si el caso de uso está inyectado).
+        self._bufferbloat_controller_thread: BufferbloatController | None = None
+        if bufferbloat_use_case is not None:
+            self._bufferbloat_controller_thread = BufferbloatController(
+                use_case=bufferbloat_use_case,
+                targets=targets,
+                on_result=self._on_bufferbloat_result,
+                on_error=self._on_bufferbloat_error,
             )
 
         self._root = tk.Tk()
@@ -400,6 +422,15 @@ class MainWindow:
             style="Secondary.TButton",
         )
         self._speed_test_button.pack(side="right", padx=(6, 0))
+
+        self._bufferbloat_button = ttk.Button(
+            buttons_row,
+            text="Bufferbloat",
+            command=self._on_click_bufferbloat,
+            state="disabled",
+            style="Secondary.TButton",
+        )
+        self._bufferbloat_button.pack(side="right", padx=(6, 0))
 
         self._warp_button = ttk.Button(
             buttons_row,
@@ -493,6 +524,8 @@ class MainWindow:
         self._notebook.add(self._sec_warp, text="WARP Compare")
         self._sec_speed_test = SpeedTestComparisonSection(self._notebook)
         self._notebook.add(self._sec_speed_test, text="Speed Test")
+        self._sec_bufferbloat = BufferbloatSection(self._notebook)
+        self._notebook.add(self._sec_bufferbloat, text="Bufferbloat")
         if self._series_source is not None:
             self._sec_charts.set_source(self._series_source)
 
@@ -507,6 +540,7 @@ class MainWindow:
             self._sec_rec,
             self._sec_warp,
             self._sec_speed_test,
+            self._sec_bufferbloat,
         ):
             sec.update_state({})
 
@@ -514,6 +548,8 @@ class MainWindow:
         self._update_warp_button_state()
         # Habilitar botón Speed Test si feature está disponible
         self._update_speed_test_button_state()
+        # Habilitar botón Bufferbloat si feature está disponible
+        self._update_bufferbloat_button_state()
 
         # Atajos de teclado (F5 = correr, Ctrl+E = exportar)
         self._root.bind("<F5>", lambda _event: self._on_click_run())
@@ -1059,6 +1095,22 @@ class MainWindow:
             return
         self._speed_test_button.configure(state="normal")
 
+    def _update_bufferbloat_button_state(self) -> None:
+        """Habilita el botón Bufferbloat si la feature está disponible."""
+        if self._bufferbloat_use_case is None or self._bufferbloat_settings is None:
+            self._bufferbloat_button.configure(state="disabled")
+            return
+        if not self._bufferbloat_settings.enabled:
+            self._bufferbloat_button.configure(state="disabled")
+            return
+        if not getattr(self._bufferbloat_use_case, "load_available", True):
+            self._bufferbloat_button.configure(state="disabled")
+            self._status_label.configure(
+                text="ookla no encontrado — bufferbloat deshabilitado"
+            )
+            return
+        self._bufferbloat_button.configure(state="normal")
+
     def _on_click_warp_comparison(self) -> None:
         """Lanza la comparación WARP on/off en thread daemon."""
         if self._warp_controller_thread is None:
@@ -1159,6 +1211,66 @@ class MainWindow:
         self._run_button.configure(state="normal")
         self._update_speed_test_button_state()
         self._status_label.configure(text=f"Speed test error: {msg}")
+
+    # --- Bufferbloat (R5) ---
+
+    def _on_click_bufferbloat(self) -> None:
+        """Lanza la medición de bufferbloat en thread daemon.
+
+        Se bloquea si hay otra medición invasiva en curso
+        (diagnóstico, WARP o speed test): correr en simultáneo
+        cargaría el enlace y contaminaría las fases.
+        """
+        if self._bufferbloat_controller_thread is None:
+            return
+        if self._bufferbloat_controller_thread.is_running():
+            return
+        busy = (
+            self._controller.is_running()
+            or (
+                self._speed_test_controller_thread is not None
+                and self._speed_test_controller_thread.is_running()
+            )
+            or (
+                self._warp_controller_thread is not None
+                and self._warp_controller_thread.is_running()
+            )
+        )
+        if busy:
+            messagebox.showwarning(
+                "Otra medición en curso",
+                "Espera a que termine la medición actual antes de "
+                "medir bufferbloat.",
+            )
+            return
+        self._bufferbloat_button.configure(state="disabled")
+        self._run_button.configure(state="disabled")
+        self._status_label.configure(text="Midiendo bufferbloat...")
+        self._sec_bufferbloat.update_state({"is_running": True})
+        self._bufferbloat_controller_thread.run_async()
+
+    def _on_bufferbloat_result(self, result: BufferbloatResult) -> None:
+        """Callback de resultado de bufferbloat (thread controller)."""
+        self._root.after(0, lambda: self._apply_bufferbloat_result(result))
+
+    def _on_bufferbloat_error(self, msg: str) -> None:
+        """Callback de error de bufferbloat (thread controller)."""
+        self._root.after(0, lambda: self._apply_bufferbloat_error(msg))
+
+    def _apply_bufferbloat_result(self, result: BufferbloatResult) -> None:
+        """Aplica el resultado de bufferbloat a la sección (main loop)."""
+        self._last_bufferbloat_result = result
+        self._sec_bufferbloat.update_state({"result": result})
+        self._run_button.configure(state="normal")
+        self._update_bufferbloat_button_state()
+        self._status_label.configure(text=f"Bufferbloat: {result.grade.upper()}")
+
+    def _apply_bufferbloat_error(self, msg: str) -> None:
+        """Aplica error de bufferbloat a la sección (main loop)."""
+        self._sec_bufferbloat.update_state({"_error": msg})
+        self._run_button.configure(state="normal")
+        self._update_bufferbloat_button_state()
+        self._status_label.configure(text=f"Bufferbloat error: {msg}")
 
     # --- Loop ---
 

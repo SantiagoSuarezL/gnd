@@ -235,6 +235,12 @@ ignore_names = [
       "_speed_test_comparison",
       "_last_speed_test_result",
       "_speed_test_controller_thread",
+      # --- R5: mismo patrón UI (callback agendado vía root.after) y
+      # contadores de FakeLoadGenerator, API pública para tests
+      # (vulture no escanea tests/). ---
+      "_last_bufferbloat_result",
+      "start_calls",
+      "finish_calls",
       # --- SpeedTestComparisonController atributos usados internamente ---
       "_speed_test_params",
       # --- Fase 12b.4/12b.5: las clases UseCase + Section UI son instanciadas
