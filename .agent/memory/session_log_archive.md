@@ -800,3 +800,38 @@ verbatim pasó a `session_log_archive.md`.
 
 **Pendiente para la próxima sesión:** implementar R1 solo si el usuario lo autoriza. Ojo: los docs ya describen el comportamiento objetivo (`riot_international`/`riot_cdn_local`); el código todavía usa `riot_public` hasta implementar R1.
 
+---
+
+### Sesión 2026-12-09 — Implementación y cierre de R1 (providers Riot separados + helper `unknown`)
+
+**Objetivo cumplido: R1 implementado según su Definition of Done y cerrado con el protocolo de salida. El código ya usa `riot_international`/`riot_cdn_local` (rename limpio; `riot_public` solo sobrevive como alias legacy de lectura). R2-R5 siguen planificadas sin implementar. Suite: 1125 unit + 17 integration. Commits de la fase realizados al cierre de esta sesión (ver `git log`).**
+
+**1) Config y orquestador.**
+- `config.Targets`: `riot_public` → `riot_international` (default `auth.riotgames.com`) + `riot_cdn_local` (default `lol.secure.dyn.riotcdn.net`) + `riot_international_ipv6`/`riot_cdn_local_ipv6` (defaults `[]`). Un `config.toml` viejo con `riot_public` se ignora en silencio y aplican los defaults (extra=ignore).
+- `DiagnosticTargets` (grep `application/run_full_diagnostics.py`): mismos grupos con `default_factory=list`; `game_process_names` se movió antes de los campos con default; `has_any_ipv6_target` incluye ambos v6.
+- Specs sin módulo: por grupo con target_name `{provider}:{host}[:v6]`. Etapa DNS default = unión internacional+CDN. `run.start` cuenta ambos grupos.
+- Traceroute: `_select_game_traceroute_endpoint(endpoints, family)` elige `riot_international` por familia sin importar orden; sin internacional NO sustituye por CDN. Fallback no-CDN conserva el primer endpoint en módulos no-Riot (Valorant sigue con `valorant_public`, blindado por test existente).
+
+**2) Baseline/visualización legacy en lectura (sin migración).**
+- `analysis/baseline.compute_baseline(..., legacy_provider=None, legacy_hosts=None)`: alias **genérico** — la aplicación aporta provider legacy + hosts del grupo; `analysis/` no hardcodea LoL. SQL `(provider=? OR (provider=? AND target_ip IN (...)))`; hosts vacíos = sin alias (nunca `IN ()`). Filas viejas intactas.
+- `RunFullDiagnostics._legacy_hosts_for(provider, targets)`: hosts desde `game_module.public_endpoints()` si hay módulo, si no desde `DiagnosticTargets` (v4+v6).
+- `visualization.SqliteSeriesDataSource(..., legacy_aliases={nuevo: (legacy, hosts)})` inyectado en `composition_root.build_series_source` desde config. Alias en métodos single-provider (`riot_latency_over_time`, `best_hours_to_play`, default `riot_international`) y multi-provider con remapeo de grupo (`latency_over_time`, `packet_loss_over_time`). `ports.SeriesDataSource`, `FakeSeriesDataSource` y `ui/charts_section` actualizados al nuevo default.
+
+**3) Motor y helper `unknown`.**
+- Reglas 4/5 (`recommendations/engine.py`): proxy = `riot_international` (o `riot_game_server` medible); `riot_cdn_local` nunca dispara. Notas de transparencia actualizadas.
+- `models/recommendation.format_responsible_component(component, verdict=None)` junto a `RESPONSIBLE_COMPONENTS`. Consumidores: `ui/sections._fmt_responsible`, `export/markdown_renderer`, `reports/composer` (normaliza **cada run con su veredicto antes** de contar). DB sigue guardando `unknown` canónico (sin cambio de schema).
+- `LeagueOfLegendsModule.public_endpoints()` declara provider por grupo/familia. `ValorantModule` lee la unión intl+cdn bajo `valorant_public` (observable sin cambio). Detector anti-telemetría: símbolo renombrado `RiotHostsProvider`/`riot_hosts_provider`/`_resolve_riot_hosts_ips`; default lee la unión de ambos grupos.
+
+**4) Scripts auxiliares corregidos** (quedaban rotos con el rename): `profile_execute_e2e.py`, `repro_thread_bug.py`, `smoke_fix_phase9_anomaly.py`, `verify_phase2_windows.py`, `verify_phase6_windows.py` (unión de hosts; el resto de menciones son terminología histórica de la fase), `verify_phase7_windows.py`, `verify_phase9_fix.py`, `verify_phase10_charts.py`, `verify_phase10_sparse_scenario.py`, `verify_phase12a4_ipv6.py`. Diff mínimo, compilación + ruff/black sobre `scripts/` limpios.
+
+**5) Verificación (PROTOCOLO_SALIDA paso 1 + 4).**
+- `pytest tests/ -q`: **1125 passed, 17 deselected** (1109 + 16 tests nuevos R1). `pytest tests/ -m integration -q`: **17 passed** (red real, ~115 s; se tocó código de red/orquestación).
+- `ruff check .` + `black --check .` limpios; `vulture` repo completo limpio. **Whitelist sin cambios**: `[tool.vulture]` no contiene literales `riot_public` (confirmado por grep) y no hizo falta agregar entradas.
+- Grep `riot_public` en `src/`: solo alias legacy intencional (`_PROVIDER_RIOT_PUBLIC_LEGACY`, literales del alias en `composition_root.py`) y docstrings históricos/legacy.
+- **Flujo real** (paso 4): `composition_root.build_run_full_diagnostics()` + `execute()` con red real y DB temporal (`GND_DATABASE__PATH` a temp): probes `riot_international` 85.9 ms vs `riot_cdn_local` 17.4 ms (justo la mezcla que R1 separa), traceroute a `riot_international`, verdict `safe_to_play` score 83. Esto ejercita la carga real de `config.toml` del repo.
+- Tests nuevos R1: motor (sin módulo orden invertido, solo-CDN no dispara 4/5), baseline alias (mapeo por `target_ip`, sin alias, sin hosts, fila legacy intacta), visualización alias (single, multi con remapeo, best_hours, sin alias), orquestador (specs separadas, traceroute selecciona internacional con CDN primero, sin internacional no hay traceroute Riot), LoL endpoints por grupo, config defaults/TOML, helper `unknown` (unit + export + composer + smoke UI existente).
+
+**Rotación (PROTOCOLO_SALIDA):** sesión de planificación 2026-12-09 comprimida a 1 línea en HISTORIAL y su detalle verbatim pasó a `session_log_archive.md` (delta de caracteres verificado, sin pérdida). Reglas de Oro nuevas en `lessons_learned.md` (R1.1 alias legacy genérico, R1.2 selección por provider/familia). `INDEX.md`/`roadmap.md`/`tech_stack.md` actualizados en este cierre. Ediciones de `.agent/memory/*` solo con `edit`/`write`, sin PowerShell.
+
+**Pendiente:** R2 (correlación histórica report-only) solo con autorización. Commits de R1 + planificación previa realizados al cierre (sin push).
+

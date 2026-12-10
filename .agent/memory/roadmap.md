@@ -11,19 +11,20 @@
 >   sonido) + resumen persistido + indicador en UI.
 > - **Fase 16** (futuro): correlación con recursos locales, overlay, predicción.
 >
-> **Última sesión (2026-12-09):** **R1 implementado y cerrado** — providers
-> `riot_international`/`riot_cdn_local` activos en código (`riot_game_server`
-> intacto), baseline/visualización legacy en lectura por `target_ip` sin
-> migración (alias genérico), Reglas 4/5 y traceroute por provider/familia,
-> helper compartido `unknown` (UI/export/reportes), scripts auxiliares
-> corregidos. Verificación: **1125 unit + 17 integration**, ruff+black+vulture
-> limpios (whitelist sin cambios), flujo real con red OK. R2-R5 planificadas.
-> Ver `session_log.md`. Sesión previa de planificación R1-R5 en
+> **Última sesión (2026-12-09):** **R2 implementado y cerrado** — correlación
+> histórica pre-partida vs partida real report-only: cada `LiveMatchSession`
+> pareada con el último `DiagnosticRun` terminado (`finished_at`) en la
+> ventana previa configurable (15 min default), Pearson descriptivo con
+> guardas (n≥3/varianza) y grupos por veredicto/franja/hop, pestaña UI
+> "Correlación" on-demand en worker; sin veredicto/predicción ni cambio de
+> schema. Verificación: **1150 unit + 17 integration**, ruff+black+vulture
+> limpios (whitelist sin cambios), flujo real con DB temporal OK. R3-R5
+> planificadas. Ver `session_log.md`. Sesión previa R1 en
 > `session_log_archive.md`.
 >
-> **Fases 1-15 completadas + R1.** Próximo trabajo: **Mejoras de Run Diagnostics
-> R2** (implementar con autorización; plan en `docs/IMPLEMENTATION_PLAN.md`),
-> luego R3-R5. Después, **Fase 16** (correlación con recursos locales,
+> **Fases 1-15 completadas + R1 + R2.** Próximo trabajo: **Mejoras de Run Diagnostics
+> R3** (implementar con autorización; plan en `docs/IMPLEMENTATION_PLAN.md`),
+> luego R4-R5. Después, **Fase 16** (correlación con recursos locales,
 > overlay always-on-top, predicción pre-partida). Observación abierta:
 > ponderación DNS genéricos bajo VPN. TECHNICAL_SPEC §2.2 v2 pendiente (doc).
 
@@ -88,7 +89,7 @@
 - [x] **Fase 16.1 + Fase A (2026-12-03)** — Assessment en vivo sin falsos positivos + pantalla "Cómo salió la partida". `models/live_assessment.py` VO `LiveAssessment` frozen (`sin_datos|insuficiente|estable|riesgo|no_ranked`, no score, `None`→`--`, validación exhaustiva) + `LiveAssessmentSnapshot`; `application/live_assessment.py` `LiveAssessmentConfig` + `assess_live_match` + `collect_live_samples`. Separado de `Recommendation`: no `_rule5`, no `HistoricalBaseline`, no `evaluate_recommendation`, `compute_network_score` intacto. Misma base (baseline = `LiveMatchSession`, RTT-cliente vs RTT-cliente, ≥3 sesiones, 1.5x/2x), sostenido (ratios, no máx puntual; pico aislado→riesgo no no_ranked), confianza (≥4/≥8 + cobertura). `connectivity_ok=False` único sin datos que `no_ranked`; `None` no penaliza. `LiveMatchMonitor.assess_match` (buffer único, `deque` 1 h, clear por partida, no segunda lectura de la fuente, repo roto EP §1.2, progreso). Ventana **abierta** + últimos 120 s + `max_duration_seconds`. kwargs default None; no provider nuevo; no schema change; EP §1.2/§1.4; models sin infra; VOs frozen; Vulture limpio. UI pestaña **Partida** `LiveResultSection`, botón "Evaluar partida", veredicto efectivo peor, razones, threading `root.after`, progreso en vivo, `unknown`→ninguno; no persistencia. + tests. 1109 unit + 17 integration. Sin commits.
 - [ ] **Mejoras de Run Diagnostics (plan 2026-12-09)** — detalle en `docs/IMPLEMENTATION_PLAN.md` §“Mejoras de Run Diagnostics”.
   - [x] **R1** Providers Riot separados `riot_international`/`riot_cdn_local` + helper `unknown` compartido + baseline legacy en lectura — **IMPLEMENTADO Y CERRADO (2026-12-09)**. Rename limpio en config/targets/specs/motor; Reglas 4/5 y traceroute por provider/familia (sin sustitución por CDN); alias legacy genérico en baseline y visualización (la aplicación aporta provider+hosts); consumidores actualizados (detector anti-telemetría por unión, Valorant por unión, DNS, charts). DoD: grep `riot_public` en `src/` solo alias legacy intencional; whitelist Vulture revisada sin cambios; **1125 unit + 17 integration**, ruff+black+vulture limpios, flujo real OK. Scripts auxiliares corregidos. Commits al cierre. Ver `session_log.md`.
-  - [ ] **R2** Correlación histórica `DiagnosticRun`→`LiveMatchSession` (report-only, sin predicción).
+  - [x] **R2** Correlación histórica `DiagnosticRun`→`LiveMatchSession` (report-only, sin predicción) — **IMPLEMENTADO Y CERRADO (2026-12-09)**. Pareo por último `finished_at` en ventana configurable (`config.live_match.pre_match_correlation_window_minutes`, default 15; límite de sesiones 50), lectura con margen por filtro `started_at` del reader y filtro exacto en el cálculo; internacional `riot_international` (IPv4 preferido, legacy `riot_public`→None); Pearson descriptivo con guardas n≥3/varianza (`None`→`--`), grupos por veredicto/franja horaria/hop culpable; pestaña UI "Correlación" on-demand (worker). Sin veredicto/predicción nueva ni schema. **1150 unit + 17 integration**, ruff+black+vulture limpios (whitelist sin cambios), flujo real con DB temporal OK. Commits + push al cierre. Ver `session_log.md` (Reglas R2.1/R2.2).
   - [ ] **R3** Baseline por franja horaria (primero report-only, con fallback/global y mínimos).
   - [ ] **R4** Burst probe + p95/max solo para internacional (prototipo; limitación Windows).
   - [ ] **R5** Bufferbloat bajo carga controlada (experimental, opt-in separado).

@@ -7,7 +7,7 @@
 > en detalle completo. Si al cerrar una fase nueva quedan reglas de 3+ fases
 > atrás, las más viejas pasan verbatim a `lessons_learned_archive.md` y se
 > reemplazan por una línea en el índice de archivadas abajo.
-> Hoy: detalle activo = Fase 12b.4 (12b.4.1, 12b.4.2 flake, 12b.4.3 WARP restore, 12b.4.4, 12b.4.5) + Fase 12b.5 (12b.5.1) + Fase 13 (13.1) + Fase 14.0a (14.0a.1 DNS regional) + R1 (R1.1 alias legacy genérico, R1.2 selección por provider/familia).
+> Hoy: detalle activo = Fase 12b.4 (12b.4.1, 12b.4.2 flake, 12b.4.3 WARP restore, 12b.4.4, 12b.4.5) + Fase 12b.5 (12b.5.1) + Fase 13 (13.1) + Fase 14.0a (14.0a.1 DNS regional) + R1 (R1.1 alias legacy genérico, R1.2 selección por provider/familia) + R2 (R2.1 pareo por finished_at con margen de lectura, R2.2 Pearson con guardas n≥3).
 
 ## Índice de reglas archivadas (Fases 1-9, 12b.1-12b.2, 12b.3)
 
@@ -462,4 +462,54 @@ lista de configuración nunca debe cambiar qué se mide: si cambiarlo
 cambia el resultado, la selección está mal. Un segundo target bajo el
 mismo `(provider, family)` exige selección por target/rol, no volver
 al orden posicional.*
+
+---
+
+## Regla de Oro R2.1 [Pareo temporal: filtrar por `finished_at` aunque el reader filtre por `started_at`]
+
+**Problema (R2, 2026-12-09):** `RunHistoryReader.get_runs_in_period`
+filtra por `started_at` del run (semántica histórica half-open), pero el
+pareo pre-partida es por `finished_at`: "último diagnóstico **terminado**
+en los 15 min previos al inicio de la sesión". Un run que termina dentro
+de la ventana pudo empezar antes del inicio de la ventana de lectura —
+sin margen, el reader lo descarta en silencio y la sesión figura "sin
+par" (cobertura falsa, no error visible).
+
+**Decisión:** la lectura lleva un margen previo generoso (1 h; un
+diagnóstico real dura segundos) y el cálculo puro filtra **exacto** por
+`finished_at ∈ [started_at − ventana, started_at]`, con borde inclusivo
+testeado. El margen solo afecta completitud de la lectura, nunca el
+pareo; sobra leer de más, falta filtrar de menos está prohibido.
+
+**Regla de Oro:** *Cuando el filtro de lectura de un histórico usa un
+timestamp distinto del criterio de negocio (inicio vs fin de corrida),
+leer con margen holgado hacia ese lado y aplicar el criterio exacto en
+el cálculo. Documentar el borde (inclusivo/exclusivo) y blindarlo con
+test en el borde exacto. Un run que cruza el instante ancla (termina
+después de que arrancó la sesión) no se pare: no era información
+disponible en ese momento.*
+
+---
+
+## Regla de Oro R2.2 [Estadística descriptiva con guardas: n usable explícito, ausente ≠ 0]
+
+**Problema (R2):** una correlación de Pearson sobre 2 pares es siempre
+±1, y con varianza cero en un eje es división por cero. Mostrar ese
+número como "correlación" vende certeza que los datos no tienen —
+peor que no mostrar nada, porque el usuario decide con un artefacto.
+
+**Decisión:** cada correlación se calcula solo con **n ≥ 3 pares
+usables** (ambos ejes presentes) y varianza en ambos ejes; en cualquier
+otro caso el valor es `None` y se muestra `--`. Cada estadística lleva
+su propio `n` usable junto al valor (los pares con métrica ausente se
+excluyen de **esa** correlación, no bajan el n de las demás; nunca
+cuentan como 0 — Regla 4.1). El clamp a [-1, 1] solo absorbe redondeo
+de coma flotante, no rescata n insuficiente.
+
+**Regla de Oro:** *Toda estadística descriptiva que se le muestra al
+usuario debe declarar su n usable y degradar a ausente (`None`/`--`)
+bajo mínimos explícitos (n<3, sin varianza), en vez de emitir el número
+formalmente calculable pero sin información. "Se pudo calcular" ≠
+"tiene sentido mostrarlo". Ausente ≠ 0 también en agregados: excluí el
+par de ese cálculo y contá el n real.*
 
