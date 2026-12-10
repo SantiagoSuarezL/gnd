@@ -80,7 +80,7 @@ def main() -> None:
                 print(f"    hop {h.hop_number:2d}  * * *  (no respondio)")
 
     banner("4) RIOT PUBLIC — auth.riotgames.com (resuelve Cloudflare)")
-    r = runner.traceroute("auth.riotgames.com", "riot_public", 15, 1500)
+    r = runner.traceroute("auth.riotgames.com", "riot_international", 15, 1500)
     last_ip = r.hops[-1].ip if r.hops else "N/A"
     print(f"  target_ip={last_ip}  hops={len(r.hops)}  culprit={r.culprit_hop_index}")
     for h in r.hops:
@@ -126,7 +126,7 @@ def main() -> None:
         ("8.8.8.8", "google"),
         ("1.1.1.1", "cloudflare"),
         ("9.9.9.9", "quad9"),
-        ("auth.riotgames.com", "riot_public"),
+        ("auth.riotgames.com", "riot_international"),
         ("203.0.113.42", "test_net"),
     ]
     results = []

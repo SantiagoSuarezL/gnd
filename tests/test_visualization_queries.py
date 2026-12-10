@@ -34,6 +34,7 @@ def _insert_probe(
     loss: float,
     outcome: str = "SUCCESS",
     ts: datetime | None = None,
+    target_ip: str = "1.2.3.4",
 ) -> None:
     """Inserta un row en probe_results (schema v1 unlocked)."""
     conn.execute(
@@ -45,7 +46,7 @@ def _insert_probe(
         (
             f"run-{provider}-{ts.isoformat() if ts else NOW.isoformat()}",
             f"t-{provider}",
-            "1.2.3.4",
+            target_ip,
             provider,
             outcome,
             avg_ms,
@@ -81,7 +82,7 @@ def _seed_conn() -> sqlite3.Connection:
                 ("google", base),
                 ("cloudflare", base - 1),
                 ("quad9", base + 1),
-                ("riot_public", base + 8),  # Riot tiende a ser más alto.
+                ("riot_international", base + 8),  # Riot tiende a ser más alto.
             ):
                 _insert_probe(
                     conn,
@@ -106,12 +107,12 @@ def test_latency_over_time_returns_multi_series() -> None:
     conn = _seed_conn()
     source = _make_source(conn)
     ds = source.latency_over_time(
-        providers=["google", "cloudflare", "quad9", "riot_public"],
+        providers=["google", "cloudflare", "quad9", "riot_international"],
         period_days=30,
     )
     assert not ds.is_empty
     assert len(ds.points) == 4 * 24 * 24  # 4 providers × 24 días × 24 horas
-    assert set(ds.groups) == {"google", "cloudflare", "quad9", "riot_public"}
+    assert set(ds.groups) == {"google", "cloudflare", "quad9", "riot_international"}
 
 
 def test_latency_over_time_filters_by_period() -> None:
@@ -184,25 +185,114 @@ def test_cloudflare_vs_google_returns_two_series() -> None:
     assert len(ds.points) == 2 * 24 * 24  # 2 providers × 24 días × 24 horas
 
 
-def test_cloudflare_vs_google_excludes_riot_public() -> None:
+def test_cloudflare_vs_google_excludes_riot_international() -> None:
     """El Riot no se cuela en la comparativa de DNS públicos."""
     conn = _seed_conn()
     source = _make_source(conn)
     ds = source.cloudflare_vs_google(period_days=30)
-    assert "riot_public" not in ds.groups
+    assert "riot_international" not in ds.groups
     assert "quad9" not in ds.groups
 
 
 # ── riot_latency_over_time ────────────────────────────────────────────
 
 
-def test_riot_latency_over_time_default_provider_is_riot_public() -> None:
-    """Default es riot_public (proxy de infraestructura Riot, tech_stack #11)."""
+def test_riot_latency_over_time_default_provider_is_riot_international() -> None:
+    """Default es riot_international (proxy de infraestructura Riot, tech_stack #11)."""
     conn = _seed_conn()
     source = _make_source(conn)
     ds = source.riot_latency_over_time(period_days=30)
     assert ds.points
-    assert all(p.group == "riot_public" for p in ds.points)
+    assert all(p.group == "riot_international" for p in ds.points)
+
+
+def _make_source_with_legacy(
+    conn: sqlite3.Connection,
+) -> SqliteSeriesDataSource:
+    """Source con alias legacy R1 (como composition_root desde config)."""
+    factory = FakeDatabaseConnectionFactory(conn)
+    return SqliteSeriesDataSource(
+        factory,
+        now=NOW,
+        legacy_aliases={
+            "riot_international": ("riot_public", ("auth.riotgames.com",)),
+            "riot_cdn_local": ("riot_public", ("lol.secure.dyn.riotcdn.net",)),
+        },
+    )
+
+
+def _insert_legacy(conn, host: str, avg_ms: float, ts) -> None:
+    _insert_probe(
+        conn,
+        provider="riot_public",
+        avg_ms=avg_ms,
+        loss=0.0,
+        ts=ts,
+        target_ip=host,
+    )
+
+
+def test_riot_latency_includes_legacy_rows_mapped_by_target_ip() -> None:
+    """R1: filas legacy se asignan por target_ip a su grupo nuevo."""
+    conn = _seed_conn()
+    _insert_legacy(conn, "auth.riotgames.com", 42.0, NOW - timedelta(hours=1))
+    _insert_legacy(conn, "lol.secure.dyn.riotcdn.net", 99.0, NOW - timedelta(hours=1))
+    _insert_legacy(conn, "otro.host.example", 77.0, NOW - timedelta(hours=1))
+    source = _make_source_with_legacy(conn)
+
+    ds_intl = source.riot_latency_over_time(
+        provider="riot_international", period_days=30
+    )
+    values = [p.y for p in ds_intl.points]
+    assert 42.0 in values
+    assert 99.0 not in values
+    assert 77.0 not in values
+    assert all(p.group == "riot_international" for p in ds_intl.points)
+
+    ds_cdn = source.riot_latency_over_time(provider="riot_cdn_local", period_days=30)
+    assert [p.y for p in ds_cdn.points] == [99.0]
+
+
+def test_riot_latency_without_alias_excludes_legacy_rows() -> None:
+    """Sin alias configurado, las filas legacy no se cuelan."""
+    conn = _seed_conn()
+    _insert_legacy(conn, "auth.riotgames.com", 42.0, NOW - timedelta(hours=1))
+    source = _make_source(conn)
+    ds = source.riot_latency_over_time(provider="riot_international", period_days=30)
+    assert 42.0 not in [p.y for p in ds.points]
+
+
+def test_latency_over_time_remaps_legacy_group() -> None:
+    """En series multi-provider la fila legacy se agrupa bajo el nuevo."""
+    conn = _seed_conn()
+    _insert_legacy(conn, "auth.riotgames.com", 42.0, NOW - timedelta(hours=1))
+    source = _make_source_with_legacy(conn)
+    ds = source.latency_over_time(providers=["riot_international"], period_days=30)
+    assert "riot_public" not in ds.groups
+    assert 42.0 in [p.y for p in ds.points if p.group == "riot_international"]
+
+
+def test_best_hours_includes_legacy_rows_with_alias() -> None:
+    """best_hours promedia tambien las filas legacy del grupo (R1)."""
+    conn = _seed_conn()
+    for day in range(3):
+        _insert_legacy(
+            conn,
+            "auth.riotgames.com",
+            1000.0,
+            NOW - timedelta(days=day, hours=11),  # hora 03
+        )
+    plain = _make_source(conn).best_hours_to_play(
+        provider="riot_international", period_days=30
+    )
+    plain_h03 = next(p.y for p in plain.points if p.group == "03")
+    assert plain_h03 < 25.0  # solo seed (sin legacy)
+
+    aliased = _make_source_with_legacy(conn).best_hours_to_play(
+        provider="riot_international", period_days=30
+    )
+    aliased_h03 = next(p.y for p in aliased.points if p.group == "03")
+    assert aliased_h03 > 100.0  # las 3 filas legacy de 1000ms empujan el promedio
 
 
 def test_riot_latency_over_time_empty_when_no_data_for_provider() -> None:

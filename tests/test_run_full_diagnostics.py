@@ -44,7 +44,7 @@ def _targets() -> DiagnosticTargets:
         google_dns="8.8.8.8",
         cloudflare="1.1.1.1",
         quad9="9.9.9.9",
-        riot_public=["auth.riotgames.com"],
+        riot_international=["auth.riotgames.com"],
         game_process_names={"League of Legends.exe"},
     )
 
@@ -132,7 +132,7 @@ class TestRunFullDiagnostics:
         assert isinstance(run.started_at, datetime)
         assert isinstance(run.finished_at, datetime)
         assert run.finished_at >= run.started_at
-        # Al menos 5 probes: local + google + cloudflare + quad9 + riot_public
+        # Al menos 5 probes: local + google + cloudflare + quad9 + internacional
         assert len(run.probes) >= 5
 
     def test_persiste_el_run_en_el_repositorio(self):
@@ -143,28 +143,51 @@ class TestRunFullDiagnostics:
         saved = repo.save_run_calls[-1]
         assert saved.run_id == run.run_id
 
-    def test_llama_a_traceroute_para_cloudflare_y_riot_public(self):
+    def test_llama_a_traceroute_para_cloudflare_y_riot_international(self):
         uc = _build_use_case()
         run = uc.execute(_targets(), _params())
         providers = {tr.target_provider for tr in run.traceroutes}
         assert "cloudflare" in providers
-        assert "riot_public" in providers
+        assert "riot_international" in providers
 
-    def test_si_no_hay_riot_public_no_hay_traceroute_riot(self):
+    def test_si_no_hay_international_no_hay_traceroute_riot(self):
+        # R1: sin internacional configurado, el CDN NO sustituye al
+        # traceroute de juego aunque esté presente.
         targets = _targets()
         targets = DiagnosticTargets(
             gateway_ip=targets.gateway_ip,
             google_dns=targets.google_dns,
             cloudflare=targets.cloudflare,
             quad9=targets.quad9,
-            riot_public=[],
+            riot_international=[],
+            riot_cdn_local=["lol.secure.dyn.riotcdn.net"],
             game_process_names=targets.game_process_names,
         )
         uc = _build_use_case()
         run = uc.execute(targets, _params())
         providers = {tr.target_provider for tr in run.traceroutes}
         assert "cloudflare" in providers
-        assert "riot_public" not in providers
+        assert "riot_international" not in providers
+        assert "riot_cdn_local" not in providers
+
+    def test_specs_sin_modulo_separan_providers_riot(self):
+        # R1: sin game_module, cada grupo Riot genera probes con su
+        # propio provider (no uno compartido).
+        targets = DiagnosticTargets(
+            gateway_ip="192.168.1.1",
+            google_dns="8.8.8.8",
+            cloudflare="1.1.1.1",
+            quad9="9.9.9.9",
+            game_process_names=set(),
+            riot_international=["auth.riotgames.com"],
+            riot_cdn_local=["lol.secure.dyn.riotcdn.net"],
+        )
+        uc = _build_use_case()
+        run = uc.execute(targets, _params())
+        by_provider = {p.provider: p for p in run.probes}
+        assert by_provider["riot_international"].target_ip == "auth.riotgames.com"
+        assert by_provider["riot_cdn_local"].target_ip == "lol.secure.dyn.riotcdn.net"
+        assert "riot_public" not in by_provider
 
     def test_deteccion_game_server_agrega_probe_riot_game_server(self):
         inspector = _InspectorStub(active=True)
@@ -402,7 +425,8 @@ class TestRunWithGameModule:
 
     def test_specs_de_ping_usan_public_endpoints_del_modulo(self) -> None:
         # El módulo declara un provider propio ("valorant_public") — el
-        # orquestador debe añadir probes con ESE provider, no "riot_public".
+        # orquestador debe añadir probes con ESE provider, sin mezclar
+        # los providers Riot hardcodeados.
         module = self._game_module(
             endpoints=[
                 GameEndpoint(host="valorant.example.com", provider="valorant_public"),
@@ -412,7 +436,28 @@ class TestRunWithGameModule:
         run = uc.execute(_targets(), _params())
         providers = {p.provider for p in run.probes}
         assert "valorant_public" in providers
-        assert "riot_public" not in providers  # no mezcla con Riot hardcodeado
+        assert "riot_international" not in providers
+        assert "riot_cdn_local" not in providers
+
+    def test_traceroute_selecciona_internacional_aunque_cdn_vaya_primero(
+        self,
+    ) -> None:
+        # R1: con el CDN primero en la lista de endpoints, el
+        # traceroute de juego va al internacional (selección por
+        # provider/familia, no por orden).
+        module = self._game_module(
+            endpoints=[
+                GameEndpoint(
+                    host="lol.secure.dyn.riotcdn.net", provider="riot_cdn_local"
+                ),
+                GameEndpoint(host="auth.riotgames.com", provider="riot_international"),
+            ]
+        )
+        uc = _build_use_case(game_module=module)
+        run = uc.execute(_targets(), _params())
+        providers = {tr.target_provider for tr in run.traceroutes}
+        assert "riot_international" in providers
+        assert "riot_cdn_local" not in providers
 
     def test_specs_de_ping_con_endpoint_ipv6_lleva_sufijo_v6(self) -> None:
         module = self._game_module(

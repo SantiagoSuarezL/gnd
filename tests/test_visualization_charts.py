@@ -137,7 +137,7 @@ def test_render_cloudflare_vs_google_returns_figure() -> None:
 
 def test_render_riot_latency_single_series_with_accent_color() -> None:
     """El Riot chart usa _ACCENT como color de la línea principal."""
-    ds = _make_dataset(points=_seed_series(["riot_public"], n=3))
+    ds = _make_dataset(points=_seed_series(["riot_international"], n=3))
     fig = render_riot_latency_over_time(ds)
     lines = fig.axes[0].lines
     assert len(lines) >= 1

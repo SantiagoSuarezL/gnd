@@ -106,7 +106,7 @@ def main() -> None:
         google_dns="8.8.8.8",
         cloudflare="1.1.1.1",
         quad9="9.9.9.9",
-        riot_public=["auth.riotgames.com"],
+        riot_international=["auth.riotgames.com"],
         game_process_names=set(),
         # Todos los *_ipv6 en default (None/[]).
     )
@@ -130,12 +130,12 @@ def main() -> None:
         google_dns="8.8.8.8",
         cloudflare="1.1.1.1",
         quad9="9.9.9.9",
-        riot_public=["auth.riotgames.com"],
+        riot_international=["auth.riotgames.com"],
         game_process_names=set(),
         google_dns_ipv6="2606:4700:4700::1111",
         cloudflare_ipv6="2606:4700:4700::1001",
         quad9_ipv6="2620:fe::fe",
-        riot_public_ipv6=["auth.riotgames.com"],
+        riot_international_ipv6=["auth.riotgames.com"],
     )
     print(f"has_any_ipv6_target: {targets_v6.has_any_ipv6_target()}")
     run2 = uc2.execute(targets_v6, _params())

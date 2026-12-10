@@ -8,25 +8,27 @@ es, en líneas de código, mayormente contenido dentro de
 
 Diferencias con LoL (``league_of_legends.py``):
 
-- ``provider`` de ``public_endpoints``: ``"valorant_public"`` (no
-  ``"riot_public"``). La capa ``analysis/`` trata el provider como string
+- ``provider`` de ``public_endpoints``: ``"valorant_public"`` (no los
+  providers Riot). La capa ``analysis/`` trata el provider como string
   opaco — no necesita saber qué es. El baseline se computa por provider;
   los probes de Valorant van a su propia key de baseline, separada de LoL.
 - ``process_names``: ``{"VALORANT-Win64-Shipping.exe"}`` (el ejecutable
   real de Valorant en Windows — no ``VALORANT.exe`` que es el launcher).
 - ``game_server_provider()``: ``"valorant_game_server"`` (separado de
-  ``"riot_game_server"`` de LoL — misma lógica anti-telemetría riot_public
-  aplica porque Valorant también es de Riot, pero la detección del server
-  de partida usa process_names distintos).
+  ``"riot_game_server"`` de LoL — misma lógica anti-telemetría de hosts
+  públicos de Riot aplica porque Valorant también es de Riot, pero la
+  detección del server de partida usa process_names distintos).
 - Reusa el ``ConnectionInspector`` inyectado (``ActiveGameServerDetector``
-  con su anti-telemetría riot_public): Valorant también es de Riot, así
+  con su anti-telemetría de hosts Riot): Valorant también es de Riot, así
   que el mismo filtro anti-CDN aplica. Para juegos no-Riot (futuras
   fases), el módulo podría no inyectar inspector o inyectar uno distinto.
 
-Endpoints públicos de Valorant (Riot infra): reusamos los hostnames de
-``targets.riot_public`` (``auth.riotgames.com`` +
-``lol.secure.dyn.riotcdn.net``) porque Valorant también los usa (es del
-mismo publisher). En una implementación real, esto podría especializarse
+Endpoints públicos de Valorant (Riot infra): reusamos la unión de los
+hostnames públicos de Riot (``targets.riot_international`` +
+``targets.riot_cdn_local``: ``auth.riotgames.com`` +
+``lol.secure.dyn.riotcdn.net``) bajo ``valorant_public`` porque Valorant
+también los usa (es del mismo publisher) — comportamiento observable sin
+cambio tras R1. En una implementación real, esto podría especializarse
 a hosts de Valorant, pero para validar el DoD el punto es: la capa de
 infraestructura (analysis/database/recommendations) no se tocó nunca.
 """
@@ -48,10 +50,11 @@ logger = logging.getLogger(__name__)
 # para enumerar conexiones de partida activa Valorant.
 _VALORANT_PROCESS = "VALORANT-Win64-Shipping.exe"
 
-# Provider de infraestructura pública de Valorant. Distinto de "riot_public"
-# (LoL) para que analysis/ los trate como providers separados (baseline
-# propio por juego). La capa analysis no se toca: solo lee el string del
-# provider como key opaca de la BD.
+# Provider de infraestructura pública de Valorant. Distinto de los
+# providers de LoL (``riot_international``/``riot_cdn_local``) para que
+# analysis/ los trate como providers separados (baseline propio por
+# juego). La capa analysis no se toca: solo lee el string del provider
+# como key opaca de la BD.
 _VALORANT_PUBLIC_PROVIDER = "valorant_public"
 
 # Provider del probe al server de partida activa. Distinto de
@@ -59,15 +62,16 @@ _VALORANT_PUBLIC_PROVIDER = "valorant_public"
 _VALORANT_GAME_SERVER_PROVIDER = "valorant_game_server"
 
 # Endpoints públicos default de Valorant. Riot rota su infra; reusamos los
-# hostnames de riot_public (Valorant es de Riot) como defaults sensatos.
+# hostnames públicos de Riot (Valorant es de Riot) como defaults sensatos.
 # En config pueden overridearse. Si se quieren hosts specific de Valorant,
 # el usuario los setea en config y el módulo los expone como
 # GameEndpoint(provider="valorant_public").
 # Fase 13.3 YAGNI: no añadimos un sub-config ``targets.valorant_public``
 # todavía (Regla 9.5: ningún caller demostrado pide overridear). El
-# módulo lee ``targets.riot_public`` como proxy de infra Riot (mismo CDN
-# que LoL hoy) — cuando un usuario real tenga endpoints propios de
-# Valorant, se promueve a sub-config en Fase 14+ si hay demanda.
+# módulo lee la unión de ``targets.riot_international`` +
+# ``targets.riot_cdn_local`` como infra Riot (mismos hosts que LoL) —
+# cuando un usuario real tenga endpoints propios de Valorant, se
+# promueve a sub-config en Fase 14+ si hay demanda.
 _DEFAULT_VALORANT_ENDPOINTS_V4 = [
     "auth.riotgames.com",
     "lol.secure.dyn.riotcdn.net",
@@ -86,9 +90,9 @@ class ValorantModule:
     Args:
         connection_inspector: ``ConnectionInspector`` inyectado (hoy
             ``ActiveGameServerDetector``). Valorant también es de Riot,
-            así que reusa el mismo detector con anti-telemetría riot_public.
-            Si un futuro juego no-Riot tiene detector distinto, ese módulo
-            inyecta su propio inspector.
+            así que reusa el mismo detector con anti-telemetría de hosts
+            Riot. Si un futuro juego no-Riot tiene detector distinto, ese
+            módulo inyecta su propio inspector.
     """
 
     def __init__(
@@ -101,15 +105,18 @@ class ValorantModule:
     def public_endpoints(self) -> list[GameEndpoint]:
         """Endpoints públicos de infraestructura Riot que usa Valorant.
 
-        Defaults reusados de Riot (``riot_public`` hostnames) con
-        provider ``"valorant_public"`` (no ``"riot_public"``) para que
-        ``analysis/`` los trate como baseline distinto del de LoL.
+        Defaults reusados de Riot (unión de hostnames
+        ``riot_international`` + ``riot_cdn_local``) con provider
+        ``"valorant_public"`` para que ``analysis/`` los trate como
+        baseline distinto del de LoL.
         """
         try:
             from gnd.config import get_settings
 
             settings = get_settings()
-            hostnames = list(settings.targets.riot_public)
+            hostnames = list(settings.targets.riot_international) + list(
+                settings.targets.riot_cdn_local
+            )
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "No se pudo cargar config para ValorantModule endpoints: %r "
@@ -133,7 +140,7 @@ class ValorantModule:
         devuelve ``None`` con log ``game.detect.skip`` (caso de tests que
         no prueban detección). Valorant reparte el juego Riot infra, así
         que el mismo ``ActiveGameServerDetector`` con su
-        ``RiotPublicHostsProvider`` (anti-telemetría Cloudflare/Akamai)
+        ``RiotHostsProvider`` (anti-telemetría Cloudflare/Akamai)
         aplica sin modificación.
         """
         if self._inspector is None:

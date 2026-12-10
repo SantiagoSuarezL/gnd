@@ -199,6 +199,40 @@ def test_compose_aggregates_most_common_responsible_component() -> None:
     assert "**isp** (2/3 corridas)" in out
 
 
+def test_compose_normaliza_unknown_por_run_antes_de_contar() -> None:
+    """R1: cada run se normaliza con SU veredicto antes del agregado.
+
+    Dos runs unknown+safe_to_play cuentan como
+    "ninguno (sin problemas detectados)" (2/3), no como `unknown` crudo
+    ni mezclado con el unknown de un run no-safe.
+    """
+    now = datetime.now()
+    runs = [
+        _run(started=now, verdict="safe_to_play", responsible="unknown"),
+        _run(
+            started=now + timedelta(hours=1),
+            verdict="safe_to_play",
+            responsible="unknown",
+            run_id="r-2",
+        ),
+        _run(
+            started=now + timedelta(hours=2),
+            verdict="playable",
+            responsible="unknown",
+            run_id="r-3",
+        ),
+    ]
+    out = compose_period_report(
+        runs,
+        _config(),
+        period_start=now - timedelta(days=7),
+        period_end=now + timedelta(days=1),
+    )
+    assert out is not None
+    assert "**ninguno (sin problemas detectados)** (2/3 corridas)" in out
+    assert "**unknown**" not in out
+
+
 # ── Lista compacta ────────────────────────────────────────────────────
 
 

@@ -21,6 +21,22 @@ RESPONSIBLE_COMPONENTS = frozenset(
 )
 
 
+def format_responsible_component(component: str, verdict: str | None = None) -> str:
+    """Etiqueta humana para ``responsible_component`` (R1).
+
+    ``unknown`` es el valor canónico en DB cuando ninguna regla matchea;
+    mostrarlo crudo se lee como bug. Con veredicto ``safe_to_play`` es
+    "ninguno (sin problemas detectados)"; en cualquier otro caso es
+    "sin determinar". Los componentes conocidos se devuelven sin cambio.
+    Compartido por UI, export Markdown y reportes periódicos.
+    """
+    if component != "unknown":
+        return component
+    if verdict == "safe_to_play":
+        return "ninguno (sin problemas detectados)"
+    return "sin determinar"
+
+
 @dataclass(frozen=True)
 class Recommendation:
     verdict: str  # safe_to_play | playable | not_recommended_ranked | serious_issue

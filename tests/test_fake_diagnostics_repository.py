@@ -63,26 +63,30 @@ def make_run(run_id: str, probes: list[ProbeResult]) -> DiagnosticRun:
     )
 
 
-def test_fake_repository_separation_riot_public_vs_riot_game_server() -> None:
-    """TECHNICAL_SPEC.md §3: riot_public y riot_game_server son providers
+def test_fake_repository_separation_riot_international_vs_riot_game_server() -> None:
+    """TECHNICAL_SPEC.md §3: riot_international y riot_game_server son providers
     DISTINTOS — nunca deben mezclarse en queries históricas.
     """
     repo = FakeDiagnosticsRepository()
 
-    # Run 1: solo riot_public
-    run_public = make_run("run-public", [make_probe("riot_public", "104.160.136.3")])
+    # Run 1: solo riot_international
+    run_public = make_run(
+        "run-public", [make_probe("riot_international", "104.160.136.3")]
+    )
     # Run 2: solo riot_game_server (IP dinámica distinta)
     run_game = make_run("run-game", [make_probe("riot_game_server", "185.40.64.1")])
 
     repo.save(run_public)
     repo.save(run_game)
 
-    # Query por riot_public -> SOLO run-public
-    public_runs = repo.get_by_provider("riot_public")
+    # Query por riot_international -> SOLO run-public
+    public_runs = repo.get_by_provider("riot_international")
     assert len(public_runs) == 1
     assert public_runs[0].run_id == "run-public"
-    # Verificar que el probe dentro es riot_public
-    assert all(p.provider == "riot_public" for r in public_runs for p in r.probes)
+    # Verificar que el probe dentro es riot_international
+    assert all(
+        p.provider == "riot_international" for r in public_runs for p in r.probes
+    )
 
     # Query por riot_game_server -> SOLO run-game
     game_runs = repo.get_by_provider("riot_game_server")

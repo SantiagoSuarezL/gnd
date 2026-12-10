@@ -32,7 +32,7 @@ def _seed_sparse(conn, runs: list[tuple[str, datetime, float]]) -> None:
             ("google", 0.0),
             ("cloudflare", -1.0),
             ("quad9", +1.0),
-            ("riot_public", +8.0),
+            ("riot_international", +8.0),
         ):
             conn.execute(
                 """INSERT INTO probe_results
@@ -97,7 +97,7 @@ def main(out_dir: str = ".") -> int:
     _seed_sparse(conn, runs)
 
     source = SqliteSeriesDataSource(factory, now=base)
-    ds = source.best_hours_to_play(provider="riot_public", period_days=30)
+    ds = source.best_hours_to_play(provider="riot_international", period_days=30)
 
     distinct_hours = {r[1].hour for r in runs}
     print(f"Escenario: {len(runs)} corridas en {len(distinct_hours)} horas distintas")

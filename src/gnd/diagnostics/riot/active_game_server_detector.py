@@ -13,8 +13,10 @@ Implementacion primaria (este modulo):
   — el trafico de partida de LoL es mayoritariamente UDP, no TCP.
 - Filtra IPs privadas (RFC1918), loopback (127/8), link-local (169.254/16)
   y CGNAT (100.64/10) — son conexiones locales del cliente, no del server.
-- **Excluye IPs que coincidan con `targets.riot_public` resueltas** (Cloudflare/
-  Akamai) para no confundir telemetria/CDN con el game server real.
+- **Excluye IPs que coincidan con los hosts publicos de Riot resueltas**
+  (``targets.riot_international`` + ``targets.riot_cdn_local``;
+  Cloudflare/Akamai) para no confundir telemetria/CDN con el game
+  server real.
 - Devuelve la primera IP publica restante como `ActiveGameServerInfo`
   con `detected_via="process_connection_scan"` y `protocol="udp"`.
 - `psutil.AccessDenied` (comun en Windows sin privilegios elevados para
@@ -26,8 +28,8 @@ Diseno:
 - `ProcessEnumerator(Protocol)` inyectable envuelve la llamada a
   `psutil.process_iter` para permitir tests sin tocar psutil real
   (Regla de Oro 2.1).
-- `RiotPublicHostsProvider(Protocol)` inyectable para los hostnames de
-  `riot_public` (evita DNS en tests; el default lee de config Pydantic).
+- `RiotHostsProvider(Protocol)` inyectable para los hostnames de
+  hosts publicos de Riot (evita DNS en tests; el default lee de config).
 - No se importa `psutil` a nivel modulo (deferido y encapsulado en
   `_PsutilEnumerator`): el dominio y los tests no dependen de psutil.
 
@@ -185,8 +187,10 @@ class Addr(Protocol):
     port: int
 
 
-class RiotPublicHostsProvider(Protocol):
-    """Provee los hostnames configurados para `targets.riot_public`.
+class RiotHostsProvider(Protocol):
+    """Provee los hostnames publicos de Riot configurados.
+
+    Union de ``targets.riot_international`` + ``targets.riot_cdn_local``.
 
     El detector los resuelve a IPs y las excluye del escaneo (anti-telemetria
     Cloudflare/Akamai). Separado de `ProcessEnumerator` para poder testear
@@ -229,10 +233,11 @@ class ActiveGameServerDetector:
     - `raddr is None` (conexion sin peer, listening o closed) -> skip.
     - `raddr.ip` en rango privado/reservado (RFC1918, loopback, link-local,
       CGNAT, multicast, TEST-NET) -> skip via `is_public_ipv4`.
-    - `raddr.ip` que coincide con alguna IP de `targets.riot_public`
-      resuelta -> skip (anti-telemetria: evita confundir CDN con game server).
+    - `raddr.ip` que coincide con alguna IP resuelta de los hosts
+      publicos de Riot -> skip (anti-telemetria: evita confundir CDN
+      con game server).
     - La primera `raddr.ip` publica que NO este en la lista de exclusion
-      se devuelve. Si TODAS las IPs publicas coinciden con riot_public,
+      se devuelve. Si TODAS las IPs publicas coinciden con hosts publicos de Riot,
       se devuelve None (no hay game server distinguible).
     """
 
@@ -240,17 +245,17 @@ class ActiveGameServerDetector:
         self,
         *,
         process_enumerator: ProcessEnumerator | None = None,
-        riot_public_provider: RiotPublicHostsProvider | None = None,
+        riot_hosts_provider: RiotHostsProvider | None = None,
     ) -> None:
         # Import diferido: el dominio no debe depender de psutil (EP §1.1).
         if process_enumerator is None:
             process_enumerator = _PsutilEnumerator()
         self._enumerator: ProcessEnumerator = process_enumerator
 
-        # Provider de hostnames riot_public (para exclusion de IPs CDN).
-        if riot_public_provider is None:
-            riot_public_provider = _DefaultRiotPublicHostsProvider()
-        self._riot_public_provider: RiotPublicHostsProvider = riot_public_provider
+        # Provider de hostnames publicos de Riot (para exclusion de IPs CDN).
+        if riot_hosts_provider is None:
+            riot_hosts_provider = _DefaultRiotHostsProvider()
+        self._riot_hosts_provider: RiotHostsProvider = riot_hosts_provider
 
     def detect_active_game_server(
         self,
@@ -269,12 +274,12 @@ class ActiveGameServerDetector:
             )
             return None
 
-        # Resolver hostnames de riot_public a IPs a excluir (anti-telemetria).
-        riot_public_ips = self._resolve_riot_public_ips()
-        if riot_public_ips:
+        # Resolver hostnames publicos de Riot a IPs a excluir (anti-telemetria).
+        riot_hosts_ips = self._resolve_riot_hosts_ips()
+        if riot_hosts_ips:
             logger.debug(
-                "IPs de riot_public a excluir del detector: %s",
-                sorted(riot_public_ips),
+                "IPs de hosts publicos de Riot a excluir del detector: %s",
+                sorted(riot_hosts_ips),
             )
 
         try:
@@ -326,7 +331,7 @@ class ActiveGameServerDetector:
                     )
                 continue
 
-            found = self._first_public_udp_raddr(connections, riot_public_ips)
+            found = self._first_public_udp_raddr(connections, riot_hosts_ips)
             if found is not None:
                 ip, port = found
                 logger.info(
@@ -364,7 +369,7 @@ class ActiveGameServerDetector:
           `_raddr_to_ip_port` (regla de Oro 6.6: raddr polimorfico).
         - ip no parseable como IPv4.
         - ip en rango privado/reservado (loopback, RFC1918, ...).
-        - ip en `exclude_ips` (IPs de riot_public resueltas —
+        - ip en `exclude_ips` (IPs de hosts publicos de Riot resueltas —
           anti-telemetria Cloudflare/Akamai).
 
         Devuelve None si no hay ninguna IP publica valida despues de todos
@@ -382,7 +387,8 @@ class ActiveGameServerDetector:
                 continue
             if exclude_ips and ip in exclude_ips:
                 logger.debug(
-                    "Excluyendo IP de conexion UDP (coincide con riot_public): "
+                    "Excluyendo IP de conexion UDP "
+                    "(coincide con hosts publicos de Riot): "
                     "%s:%d",
                     ip,
                     port,
@@ -391,15 +397,15 @@ class ActiveGameServerDetector:
             return (ip, port)
         return None
 
-    def _resolve_riot_public_ips(self) -> set[str]:
-        """Resuelve los hostnames de riot_public a IPs IPv4 para exclusion.
+    def _resolve_riot_hosts_ips(self) -> set[str]:
+        """Resuelve los hostnames publicos de Riot a IPs IPv4 para exclusion.
 
         Si un hostname no resuelve, se ignora (no crashea). Si todos fallan,
         devuelve set vacio (no hay exclusion).
         """
         import socket
 
-        hostnames = self._riot_public_provider.get_hostnames()
+        hostnames = self._riot_hosts_provider.get_hostnames()
         ips: set[str] = set()
         for host in hostnames:
             if not host:
@@ -413,7 +419,7 @@ class ActiveGameServerDetector:
                     ips.add(infos[0][4][0])
             except socket.gaierror:
                 logger.debug(
-                    "No se pudo resolver hostname riot_public: %s (ignorado)",
+                    "No se pudo resolver hostname publico de Riot: %s (ignorado)",
                     host,
                 )
         return ips
@@ -424,8 +430,8 @@ class ActiveGameServerDetector:
 # ---------------------------------------------------------------------------
 
 
-class _DefaultRiotPublicHostsProvider:
-    """Lee `targets.riot_public` desde `GndSettings` (config Pydantic).
+class _DefaultRiotHostsProvider:
+    """Lee la union de hosts publicos de Riot desde `GndSettings`.
 
     Importa config perezosamente para no acoplar a psutil ni config en
     import-time. Si la config falla, devuelve lista vacia (sin exclusion).
@@ -436,11 +442,15 @@ class _DefaultRiotPublicHostsProvider:
             from gnd.config import get_settings
 
             settings = get_settings()
-            return list(settings.targets.riot_public)
+            # Union de ambos grupos (R1): la exclusion anti-telemetria
+            # cubre internacional y CDN indistintamente.
+            return list(settings.targets.riot_international) + list(
+                settings.targets.riot_cdn_local
+            )
         except Exception:  # noqa: BLE001
             # Config mal formada o no disponible -> sin exclusion (seguro).
             logger.warning(
-                "No se pudieron cargar riot_public hostnames de config "
+                "No se pudieron cargar los hostnames publicos de Riot de config "
                 "(exclusion de telemetria desactivada)"
             )
             return []

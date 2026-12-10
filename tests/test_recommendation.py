@@ -2,7 +2,7 @@
 
 import pytest
 
-from gnd.models.recommendation import Recommendation
+from gnd.models.recommendation import Recommendation, format_responsible_component
 
 
 def test_recommendation_valida() -> None:
@@ -66,6 +66,24 @@ def test_score_fuera_de_rango_falla() -> None:
             responsible_component="unknown",
             score=101,
         )
+
+
+def test_format_responsible_unknown_safe_es_ninguno() -> None:
+    assert (
+        format_responsible_component("unknown", "safe_to_play")
+        == "ninguno (sin problemas detectados)"
+    )
+
+
+def test_format_responsible_unknown_no_safe_es_sin_determinar() -> None:
+    for verdict in ("playable", "not_recommended_ranked", "serious_issue", None):
+        assert format_responsible_component("unknown", verdict) == "sin determinar"
+
+
+def test_format_responsible_conocido_sin_cambio() -> None:
+    for component in ("local", "isp", "riot", "cloudflare", "google"):
+        assert format_responsible_component(component) == component
+        assert format_responsible_component(component, "safe_to_play") == component
 
 
 def test_headline_vacio_falla() -> None:

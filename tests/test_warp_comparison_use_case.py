@@ -83,7 +83,7 @@ def _make_targets() -> DiagnosticTargets:
         google_dns="8.8.8.8",
         cloudflare="1.1.1.1",
         quad9="9.9.9.9",
-        riot_public=["auth.riotgames.com"],
+        riot_international=["auth.riotgames.com"],
         game_process_names=set(),
     )
 
@@ -823,7 +823,7 @@ class TestWarpComparisonFailedProviders:
         off_run = _make_run(
             "r1",
             [
-                _failed_probe("riot_public", "auth.riotgames.com"),
+                _failed_probe("riot_international", "auth.riotgames.com"),
                 _probe("gateway", "gw", 5.0),
             ],
             score=85,
@@ -831,7 +831,7 @@ class TestWarpComparisonFailedProviders:
         on_run = _make_run(
             "r2",
             [
-                _failed_probe("riot_public", "auth.riotgames.com"),
+                _failed_probe("riot_international", "auth.riotgames.com"),
                 _probe("gateway", "gw", 4.0),
             ],
             score=90,
@@ -845,7 +845,7 @@ class TestWarpComparisonFailedProviders:
         params = WarpComparisonParams(diagnostic_params=_make_params())
         result = use_case.execute(_make_targets(), params)
 
-        riot_deltas = result.provider_deltas["riot_public"]
+        riot_deltas = result.provider_deltas["riot_international"]
         lat = next(d for d in riot_deltas if d.metric_name == "avg_latency_ms")
         assert lat.warp_off_value is None
         assert lat.warp_on_value is None
@@ -854,7 +854,7 @@ class TestWarpComparisonFailedProviders:
 
         explanation_text = " ".join(result.verdict_explanation)
         assert "Medición fallida" in explanation_text
-        assert "riot_public" in explanation_text
+        assert "riot_international" in explanation_text
 
     def test_provider_falla_solo_en_off(self) -> None:
         """Caso inverso: provider falla solo en off_run. La tabla muestra

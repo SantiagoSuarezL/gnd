@@ -91,8 +91,8 @@ class _RaisingEnumerator:
         raise self._exc("fake raise de process_iter")
 
 
-class _FakeRiotPublicProvider:
-    """Fake de RiotPublicHostsProvider para tests sin config/DNS real."""
+class _FakeRiotHostsProvider:
+    """Fake de RiotHostsProvider para tests sin config/DNS real."""
 
     def __init__(self, hostnames: list[str] | None = None) -> None:
         self._hostnames = hostnames if hostnames is not None else []
@@ -127,11 +127,11 @@ def _make_detector(procs: list[_FakeProc]) -> ActiveGameServerDetector:
     """Construye un detector con ProcessEnumerator fake y SIN exclusion.
 
     Para tests de anti-telemetria, construir el detector a mano e inyectar
-    `_FakeRiotPublicProvider([...])` con las IPs a excluir.
+    `_FakeRiotHostsProvider([...])` con las IPs a excluir.
     """
     return ActiveGameServerDetector(
         process_enumerator=_FakeEnumerator(procs),
-        riot_public_provider=_FakeRiotPublicProvider([]),
+        riot_hosts_provider=_FakeRiotHostsProvider([]),
     )
 
 
@@ -243,7 +243,7 @@ class TestDetectActiveGameServerHappyPath:
         enum = _FakeEnumerator([proc])
         det = ActiveGameServerDetector(
             process_enumerator=enum,
-            riot_public_provider=_FakeRiotPublicProvider([]),
+            riot_hosts_provider=_FakeRiotHostsProvider([]),
         )
         det.detect_active_game_server({"League of Legends.exe"})
         assert enum.calls == [["name", "pid"]]
@@ -353,7 +353,7 @@ class TestDetectActiveGameServerNoMatch:
         enum = _FakeEnumerator([_FakeProc(name="x", pid=1)])
         det = ActiveGameServerDetector(
             process_enumerator=enum,
-            riot_public_provider=_FakeRiotPublicProvider([]),
+            riot_hosts_provider=_FakeRiotHostsProvider([]),
         )
         info = det.detect_active_game_server(set())
         assert info is None
@@ -438,7 +438,7 @@ class TestDetectActiveGameServerErrors:
     def test_falla_total_de_process_iter_devuelve_none(self) -> None:
         det = ActiveGameServerDetector(
             process_enumerator=_RaisingEnumerator(AccessDenied),
-            riot_public_provider=_FakeRiotPublicProvider([]),
+            riot_hosts_provider=_FakeRiotHostsProvider([]),
         )
         info = det.detect_active_game_server({"League of Legends.exe"})
         assert info is None
@@ -475,19 +475,19 @@ class TestDetectorImplementaProtocol:
 
 
 # ---------------------------------------------------------------------------
-# Tests anti-telemetria (exclusion de IPs riot_public resueltas)
+# Tests anti-telemetria (exclusion de IPs hosts publicos de Riot resueltas)
 # ---------------------------------------------------------------------------
 
 
 class TestAntiTelemetriaExclusion:
-    """Tests de exclusion de IPs de riot_public (Cloudflare/Akamai telemetria)."""
+    """Tests de exclusion de IPs de hosts publicos de Riot (Cloudflare/Akamai telemetria)."""
 
     def test_dos_udps_publicas_una_riotpublic_otra_nueva_devuelve_nueva(
         self,
     ) -> None:
-        """Proceso con 2 UDP publicas: una IP de riot_public, otra distinta.
+        """Proceso con 2 UDP publicas: una IP de hosts publicos de Riot, otra distinta.
 
-        El detector debe EXCLUIR la que coincide con riot_public y
+        El detector debe EXCLUIR la que coincide con hosts publicos de Riot y
         devolver la otra (el server real), NO la primera que encuentra.
         """
         riot_ip = "104.16.119.50"  # Cloudflare / auth.riotgames.com
@@ -501,10 +501,10 @@ class TestAntiTelemetriaExclusion:
                 _FakeConn(_FakeAddr(game_server_ip, 5000)),  # Game server real
             ],
         )
-        # Inyectar provider que resuelve riot_public a la IP de telemetria
+        # Inyectar provider que resuelve hosts publicos de Riot a la IP de telemetria
         det = ActiveGameServerDetector(
             process_enumerator=_FakeEnumerator([proc]),
-            riot_public_provider=_FakeRiotPublicProvider([riot_ip]),
+            riot_hosts_provider=_FakeRiotHostsProvider([riot_ip]),
         )
         info = det.detect_active_game_server({"League of Legends.exe"})
 
@@ -517,7 +517,7 @@ class TestAntiTelemetriaExclusion:
     def test_todas_las_udps_publicas_son_riotpublic_devuelve_none(
         self,
     ) -> None:
-        """Si TODAS las conexiones UDP publicas coinciden con riot_public -> None.
+        """Si TODAS las conexiones UDP publicas coinciden con hosts publicos de Riot -> None.
 
         Esto evita un falso positivo: si el detector solo ve telemetria/CDN
         (ej. partida no iniciada aun, o solo telemetria activa), no debe
@@ -534,19 +534,19 @@ class TestAntiTelemetriaExclusion:
         )
         det = ActiveGameServerDetector(
             process_enumerator=_FakeEnumerator([proc]),
-            riot_public_provider=_FakeRiotPublicProvider([riot_ip]),
+            riot_hosts_provider=_FakeRiotHostsProvider([riot_ip]),
         )
         info = det.detect_active_game_server({"League of Legends.exe"})
 
         assert info is None, (
-            "Detector no debe devolver IP de riot_public como game server "
+            "Detector no debe devolver IP de hosts publicos de Riot como game server "
             "(falso positivo de telemetria)"
         )
 
     def test_hostname_riotpublic_que_no_resuelve_se_ignora_sin_crashear(
         self,
     ) -> None:
-        """Hostname en riot_public que no resuelve a IP -> se ignora, no crashea.
+        """Hostname en hosts publicos de Riot que no resuelve a IP -> se ignora, no crashea.
 
         El detector no debe fallar si un hostname de config no resuelve
         (rotacion de CDN, error DNS temporal, etc.). Debe comportarse como
@@ -560,7 +560,7 @@ class TestAntiTelemetriaExclusion:
         # Hostname que no existe / no resuelve
         det = ActiveGameServerDetector(
             process_enumerator=_FakeEnumerator([proc]),
-            riot_public_provider=_FakeRiotPublicProvider(
+            riot_hosts_provider=_FakeRiotHostsProvider(
                 ["noexiste.invalido.riotgames.com"]
             ),
         )

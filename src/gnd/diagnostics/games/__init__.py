@@ -8,7 +8,8 @@ no se tocan.
 
 Registro de módulos:
   - ``league_of_legends``: LeagueOfLegendsModule — el primero. Envuelve la
-    lógica Riot existente (``targets.riot_public`` + ``game_detection.process_names``
+    lógica Riot existente (grupos ``targets.riot_international`` /
+    ``targets.riot_cdn_local`` + ``game_detection.process_names``
     + detección via ``ConnectionInspector`` que enumera conexiones UDP).
   - Fase 13.3: ``valorant``: ValorantModule — segundo juego, valida el DoD
     (sin tocar analysis/database/recommendations).

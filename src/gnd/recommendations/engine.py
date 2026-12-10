@@ -10,10 +10,12 @@ Diseño del motor:
   - Fase 2 (reglas 6-7): restricciones que solo pueden DEGRADAR el veredicto,
     nunca mejorarlo. Se aplican siempre despues de la fase 1.
 
-Criterio riot_public vs riot_game_server (§5.4):
+Criterio riot_international vs riot_game_server (§5.4):
   - Si hay game server activo → riot_game_server tiene prioridad.
-  - Si no hay game server → riot_public es el proxy.
+  - Si no hay game server → riot_international es el proxy.
   - Si ambos estan degradados → riot_game_server gana como responsible.
+  - ``riot_cdn_local`` (edge cercano) NO es proxy y no dispara las
+    Reglas 4/5 (R1): es solo señal de peering/salida local.
 """
 
 from __future__ import annotations
@@ -220,10 +222,11 @@ def _rule4_riot_degraded(
 
     Si Internet general OK, pero Riot (publico o game server) esta degradado.
 
-    Criterio riot_public vs riot_game_server:
+    Criterio riot_international vs riot_game_server:
       - Si hay game server activo → tiene prioridad.
-      - Si no hay game server → se usa riot_public como proxy.
+      - Si no hay game server → se usa riot_international como proxy.
       - Si ambos estan degradados → riot_game_server gana.
+      - ``riot_cdn_local`` nunca actua como proxy en esta regla (R1).
     """
     google = _get_probe(probes, "google")
     cloudflare = _get_probe(probes, "cloudflare")
@@ -234,26 +237,28 @@ def _rule4_riot_degraded(
         return None
 
     riot_server = _get_probe(probes, "riot_game_server")
-    riot_public = _get_probe(probes, "riot_public")
+    riot_international = _get_probe(probes, "riot_international")
 
     # Distincion clave: "no existe" != "existe pero degradado" != "no se pudo medir".
     riot_server_present = riot_server is not None
     # Fase C (falso positivo `responsible=riot`): `riot_game_server` no
     # responde ICMP ni TCP-443; `TIMEOUT` (stats=None) NO es una degradacion
     # medida de Riot. No contarlo como server degradado. `_rule5` sigue
-    # evaluando `stats is not None`; `_is_degraded(riot_public)` intacto.
+    # evaluando `stats is not None`; `_is_degraded(riot_international)`
+    # intacto.
     riot_server_degraded = (
         riot_server_present
         and _is_degraded(riot_server)
         and not _is_unmeasured(riot_server)
     )
-    riot_public_degraded = _is_degraded(riot_public)
+    riot_international_degraded = _is_degraded(riot_international)
 
-    if not riot_server_degraded and not riot_public_degraded:
+    if not riot_server_degraded and not riot_international_degraded:
         return None
 
-    # Ambos degradados (server existe y falla + public falla) → game server gana
-    if riot_server_degraded and riot_public_degraded:
+    # Ambos degradados (server existe y falla + internacional falla) →
+    # game server gana
+    if riot_server_degraded and riot_international_degraded:
         return _RuleResult(
             responsible_component="riot",
             verdict="not_recommended_ranked",
@@ -288,7 +293,7 @@ def _rule4_riot_degraded(
         explanation=[
             "La infraestructura publica de Riot (login/patcher) esta degradada, "
             "y NO se detecto el servidor de partida real "
-            "(usando riot_public como proxy — precision limitada).",
+            "(usando riot_international como proxy — precision limitada).",
             "La conexion al servidor de partida real es desconocida; "
             "esto puede afectar el launcher pero la partida en curso es incierta.",
         ],
@@ -309,15 +314,17 @@ def _rule5_riot_server_worse_than_baseline(
     Solo aplica si hay baseline historico (sample_count > 0).
     """
     riot_server = _get_probe(probes, "riot_game_server")
-    riot_public = _get_probe(probes, "riot_public")
+    riot_international = _get_probe(probes, "riot_international")
 
-    # Seleccionar el provider relevante (mismo criterio que rule 4)
+    # Seleccionar el provider relevante (mismo criterio que rule 4).
+    # ``riot_cdn_local`` no participa: contra su propio baseline no
+    # dispara esta regla (R1).
     if riot_server is not None and riot_server.stats is not None:
         provider = "riot_game_server"
         current_ms = riot_server.stats.avg_ms
-    elif riot_public is not None and riot_public.stats is not None:
-        provider = "riot_public"
-        current_ms = riot_public.stats.avg_ms
+    elif riot_international is not None and riot_international.stats is not None:
+        provider = "riot_international"
+        current_ms = riot_international.stats.avg_ms
     else:
         return None
 
@@ -334,11 +341,11 @@ def _rule5_riot_server_worse_than_baseline(
         return None
 
     ratio = current_ms / baseline.avg_ms if baseline.avg_ms > 0 else 0.0
-    # Transparencia: indicar si es game server real o proxy riot_public
+    # Transparencia: indicar si es game server real o proxy internacional
     proxy_note = ""
-    if provider == "riot_public":
+    if provider == "riot_international":
         proxy_note = (
-            " (NOTA: usando riot_public como proxy — "
+            " (NOTA: usando riot_international como proxy — "
             "no se detecto game server real; precision limitada)"
         )
     return _RuleResult(
@@ -507,7 +514,7 @@ def evaluate_recommendation(
     probes: list[ProbeResult],
     *,
     active_game_server: bool | None = None,  # True=game server
-    # False/None=usando riot_public como proxy
+    # False/None=usando riot_international como proxy
     baselines: dict[str, HistoricalBaseline] | None = None,
     packet_loss_warning_pct: float = 1.0,
     packet_loss_critical_pct: float = 3.0,
@@ -522,7 +529,7 @@ def evaluate_recommendation(
 
     Si `active_game_server` es False/None (no se detecto game server real),
     la recomendacion añade una nota de transparencia indicando que
-    se usa riot_public como proxy (ENGINEERING_PRINCIPLES.md §1.3).
+    se usa riot_international como proxy (ENGINEERING_PRINCIPLES.md §1.3).
     """
     bl = baselines or {}
     # ── Fase 1: reglas 1-5 en orden de prioridad ──
@@ -608,7 +615,7 @@ def evaluate_recommendation(
             "NOTA: No se detecto servidor de partida real "
             "(UDP no expone raddr en Windows). "
             "El diagnostico Riot usa la infraestructura publica "
-            "(riot_public: auth.riotgames.com, lol.secure.dyn.riotcdn.net) "
+            "internacional (riot_international: auth.riotgames.com) "
             "como proxy de salud de conexion — "
             "es una aproximacion, no la IP exacta del game server."
         )

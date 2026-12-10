@@ -35,7 +35,8 @@ def main() -> None:
     pc = settings.probes
     print(f"ping_count={pc.ping_count} timeout_ms={pc.timeout_ms}")
     print(f"traceroute_max_hops={settings.probes.traceroute_max_hops}")
-    print(f"riot_public={settings.targets.riot_public}")
+    print(f"riot_international={settings.targets.riot_international}")
+    print(f"riot_cdn_local={settings.targets.riot_cdn_local}")
     print()
 
     ping = RealPingRunner()
@@ -51,7 +52,8 @@ def main() -> None:
         google_dns=settings.targets.google_dns,
         cloudflare=settings.targets.cloudflare,
         quad9=settings.targets.quad9,
-        riot_public=list(settings.targets.riot_public),
+        riot_international=list(settings.targets.riot_international),
+        riot_cdn_local=list(settings.targets.riot_cdn_local),
         game_process_names=set(settings.game_detection.process_names),
     )
     params = DiagnosticParams(

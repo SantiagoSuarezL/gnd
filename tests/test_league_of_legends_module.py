@@ -1,8 +1,10 @@
 """Tests de ``LeagueOfLegendsModule`` (Fase 13.1).
 
 Validan que el adapter sobre la lógica Riot existente:
-  - Lee ``targets.riot_public`` + ``targets.riot_public_ipv6`` de config
-    (settings inyectado) y los concatena en ``public_endpoints()``.
+  - Lee los grupos ``targets.riot_international`` /
+    ``targets.riot_cdn_local`` (+ v6) de config (settings inyectado) y
+    los concatena en ``public_endpoints()`` declarando el provider
+    correcto por host/familia (R1).
   - Lee ``game_detection.process_names`` y devuelve como ``set[str]``.
   - Delega ``detect_active_server()`` al ``ConnectionInspector`` inyectado,
     pasándole sus ``process_names()``.
@@ -37,8 +39,10 @@ from gnd.models.lockfile_data import LockfileData
 
 @dataclass
 class _FakeTargets:
-    riot_public: list[str] = field(default_factory=list)
-    riot_public_ipv6: list[str] = field(default_factory=list)
+    riot_international: list[str] = field(default_factory=list)
+    riot_cdn_local: list[str] = field(default_factory=list)
+    riot_international_ipv6: list[str] = field(default_factory=list)
+    riot_cdn_local_ipv6: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -84,11 +88,14 @@ def _make_info() -> ActiveGameServerInfo:
 
 
 class TestPublicEndpoints:
-    def test_concatena_riot_public_v4_e_ipv6(self) -> None:
+    def test_declara_provider_por_grupo_v4_e_ipv6(self) -> None:
+        # R1: cada host lleva el provider de su grupo, no uno comun.
         settings = _FakeSettings(
             targets=_FakeTargets(
-                riot_public=["auth.riotgames.com", "lol.secure.dyn.riotcdn.net"],
-                riot_public_ipv6=["2606:4700:4700::1111"],
+                riot_international=["auth.riotgames.com"],
+                riot_cdn_local=["lol.secure.dyn.riotcdn.net"],
+                riot_international_ipv6=["2606:4700:4700::1111"],
+                riot_cdn_local_ipv6=["2606:4700:4700::2222"],
             )
         )
         module = LeagueOfLegendsModule(
@@ -97,31 +104,44 @@ class TestPublicEndpoints:
         eps = module.public_endpoints()
         assert eps == [
             GameEndpoint(
-                host="auth.riotgames.com", provider="riot_public", family="ipv4"
+                host="auth.riotgames.com",
+                provider="riot_international",
+                family="ipv4",
             ),
             GameEndpoint(
-                host="lol.secure.dyn.riotcdn.net", provider="riot_public", family="ipv4"
+                host="lol.secure.dyn.riotcdn.net",
+                provider="riot_cdn_local",
+                family="ipv4",
             ),
             GameEndpoint(
-                host="2606:4700:4700::1111", provider="riot_public", family="ipv6"
+                host="2606:4700:4700::1111",
+                provider="riot_international",
+                family="ipv6",
+            ),
+            GameEndpoint(
+                host="2606:4700:4700::2222",
+                provider="riot_cdn_local",
+                family="ipv6",
             ),
         ]
 
     def test_sin_ipv6_configurado_devuelve_solo_v4(self) -> None:
         settings = _FakeSettings(
             targets=_FakeTargets(
-                riot_public=["auth.riotgames.com"],
-                riot_public_ipv6=[],
+                riot_international=["auth.riotgames.com"],
+                riot_international_ipv6=[],
             )
         )
         module = LeagueOfLegendsModule(settings=settings)
         assert module.public_endpoints() == [
             GameEndpoint(
-                host="auth.riotgames.com", provider="riot_public", family="ipv4"
+                host="auth.riotgames.com",
+                provider="riot_international",
+                family="ipv4",
             )
         ]
 
-    def test_sin_riot_public_devuelve_lista_vacia(self) -> None:
+    def test_sin_hosts_riot_devuelve_lista_vacia(self) -> None:
         settings = _FakeSettings(targets=_FakeTargets([], []))
         module = LeagueOfLegendsModule(settings=settings)
         assert module.public_endpoints() == []
@@ -129,14 +149,16 @@ class TestPublicEndpoints:
     def test_devuelve_copia_no_referencia_interna(self) -> None:
         # El caller que muta el resultado no rompe estado del módulo.
         settings = _FakeSettings(
-            targets=_FakeTargets(riot_public=["a", "b"], riot_public_ipv6=[])
+            targets=_FakeTargets(
+                riot_international=["a", "b"], riot_international_ipv6=[]
+            )
         )
         module = LeagueOfLegendsModule(settings=settings)
         eps = module.public_endpoints()
-        eps.append(GameEndpoint(host="z", provider="riot_public"))
+        eps.append(GameEndpoint(host="z", provider="riot_international"))
         assert module.public_endpoints() == [
-            GameEndpoint(host="a", provider="riot_public"),
-            GameEndpoint(host="b", provider="riot_public"),
+            GameEndpoint(host="a", provider="riot_international"),
+            GameEndpoint(host="b", provider="riot_international"),
         ]
 
 

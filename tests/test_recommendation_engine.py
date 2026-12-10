@@ -91,7 +91,7 @@ def _full_set(**overrides) -> list[ProbeResult]:
         quad9_avg=11.0,
         local_avg=5.0,
         riot_server_avg=25.0,
-        riot_public_avg=20.0,
+        riot_international_avg=20.0,
     )
     defaults.update(overrides)
     return [
@@ -100,7 +100,7 @@ def _full_set(**overrides) -> list[ProbeResult]:
         _probe("quad9", avg_ms=defaults["quad9_avg"]),
         _probe("local", avg_ms=defaults["local_avg"]),
         _probe("riot_game_server", avg_ms=defaults["riot_server_avg"]),
-        _probe("riot_public", avg_ms=defaults["riot_public_avg"]),
+        _probe("riot_international", avg_ms=defaults["riot_international_avg"]),
     ]
 
 
@@ -293,10 +293,10 @@ def test_rule4_riot_server_degraded_internet_ok() -> None:
     assert r.responsible_component == "riot"
 
 
-def test_rule4_riot_public_degraded_no_game_server() -> None:
+def test_rule4_riot_international_degraded_no_game_server() -> None:
     """Riot public degradado, no hay game server, internet OK → riot, playable."""
     probes = [p for p in _full_set() if p.provider != "riot_game_server"]
-    probes.append(_filtered("riot_public"))
+    probes.append(_filtered("riot_international"))
     r = _rule4_riot_degraded(probes)
     assert r is not None
     assert r.verdict == "playable"
@@ -308,9 +308,11 @@ def test_rule4_both_riot_degraded() -> None:
     probes = _full_set()
     # Reemplazar ambos probes de riot con filtered
     probes = [
-        p for p in probes if p.provider not in ("riot_game_server", "riot_public")
+        p
+        for p in probes
+        if p.provider not in ("riot_game_server", "riot_international")
     ]
-    probes.extend([_filtered("riot_game_server"), _filtered("riot_public")])
+    probes.extend([_filtered("riot_game_server"), _filtered("riot_international")])
     r = _rule4_riot_degraded(probes)
     assert r is not None
     assert r.verdict == "not_recommended_ranked"
@@ -414,7 +416,14 @@ def test_constraint7_downgrades_to_playable() -> None:
 
 @pytest.mark.parametrize(
     "provider",
-    ["local", "google", "cloudflare", "quad9", "riot_game_server", "riot_public"],
+    [
+        "local",
+        "google",
+        "cloudflare",
+        "quad9",
+        "riot_game_server",
+        "riot_international",
+    ],
 )
 def test_invariant_never_safe_with_critical_packet_loss(provider: str) -> None:
     """INVARIANTE: ninguna combinacion produce safe_to_play si packet_loss >= critical.
@@ -491,14 +500,14 @@ def test_combo_only_cloudflare_bad() -> None:
     assert rec.verdict == "playable"
 
 
-def test_combo_only_riot_public_bad() -> None:
+def test_combo_only_riot_international_bad() -> None:
     """Solo Riot public malo (sin game server) → playable, riot."""
     probes = [
         _probe("google"),
         _probe("cloudflare"),
         _probe("quad9"),
         _probe("local"),
-        _filtered("riot_public"),
+        _filtered("riot_international"),
     ]
     rec = evaluate_recommendation(probes, **DEFAULTS)
     assert rec.responsible_component == "riot"
@@ -538,12 +547,14 @@ def test_combo_everything_perfect() -> None:
     assert rec.verdict == "safe_to_play"
 
 
-def test_combo_riot_public_and_game_server_both_bad() -> None:
+def test_combo_riot_international_and_game_server_both_bad() -> None:
     """Ambos Riot degradados → not_recommended_ranked, riot."""
     probes = [
-        p for p in _full_set() if p.provider not in ("riot_game_server", "riot_public")
+        p
+        for p in _full_set()
+        if p.provider not in ("riot_game_server", "riot_international")
     ]
-    probes.extend([_filtered("riot_game_server"), _filtered("riot_public")])
+    probes.extend([_filtered("riot_game_server"), _filtered("riot_international")])
     rec = evaluate_recommendation(probes, **DEFAULTS)
     assert rec.responsible_component == "riot"
     assert rec.verdict == "not_recommended_ranked"
@@ -568,16 +579,18 @@ def test_all_verdicts_have_explanation() -> None:
         assert len(rec.explanation) > 0
 
 
-# ── Tests: riot_public vs riot_game_server (criterio nuevo) ────────────
+# ── Tests: riot_international vs riot_game_server (criterio nuevo) ────────────
 
 
 def test_riot_criteria_server_priority() -> None:
-    """Game server tiene prioridad sobre riot_public."""
+    """Game server tiene prioridad sobre riot_international."""
     # Ambos degradados → game server es el responsable
     probes = [
-        p for p in _full_set() if p.provider not in ("riot_game_server", "riot_public")
+        p
+        for p in _full_set()
+        if p.provider not in ("riot_game_server", "riot_international")
     ]
-    probes.extend([_filtered("riot_game_server"), _filtered("riot_public")])
+    probes.extend([_filtered("riot_game_server"), _filtered("riot_international")])
     rec = evaluate_recommendation(probes, **DEFAULTS)
     assert rec.responsible_component == "riot"
     # La explicacion debe mencionar ambos
@@ -585,9 +598,9 @@ def test_riot_criteria_server_priority() -> None:
 
 
 def test_riot_criteria_no_server_uses_public() -> None:
-    """Sin game server → riot_public es el proxy."""
+    """Sin game server → riot_international es el proxy."""
     probes = [p for p in _full_set() if p.provider != "riot_game_server"]
-    probes.append(_filtered("riot_public"))
+    probes.append(_filtered("riot_international"))
     rec = evaluate_recommendation(probes, **DEFAULTS)
     assert rec.responsible_component == "riot"
     assert rec.verdict == "playable"
@@ -622,7 +635,7 @@ def test_rule5_baseline_61ms_actual_126ms() -> None:
 
 
 def test_rule5_uses_riot_server_when_available() -> None:
-    """Rule 5 usa riot_game_server cuando existe (no riot_public)."""
+    """Rule 5 usa riot_game_server cuando existe (no riot_international)."""
     probes = _full_set() + [_probe("riot_game_server", avg_ms=100.0)]
     baselines = {
         "riot_game_server": HistoricalBaseline("riot_game_server", 30, 40.0, 3.0, 30),
@@ -632,19 +645,63 @@ def test_rule5_uses_riot_server_when_available() -> None:
     assert r.responsible_component == "riot"
 
 
-def test_rule5_falls_back_to_riot_public() -> None:
-    """Rule 5 usa riot_public cuando no hay game server."""
+def test_rule5_falls_back_to_riot_international() -> None:
+    """Rule 5 usa riot_international cuando no hay game server."""
     probes = [p for p in _full_set() if p.provider != "riot_game_server"]
-    # Agregar riot_public con latencia alta
-    probes = [p for p in probes if p.provider != "riot_public"]
-    probes.append(_probe("riot_public", avg_ms=100.0))
+    # Agregar riot_international con latencia alta
+    probes = [p for p in probes if p.provider != "riot_international"]
+    probes.append(_probe("riot_international", avg_ms=100.0))
     baselines = {
-        "riot_public": HistoricalBaseline("riot_public", 30, 20.0, 3.0, 30),
+        "riot_international": HistoricalBaseline(
+            "riot_international", 30, 20.0, 3.0, 30
+        ),
     }
     r = _rule5_riot_server_worse_than_baseline(probes, baselines)
     assert r is not None
     assert "100" in r.explanation[0]
     assert "20" in r.explanation[0]
+
+
+def test_r1_cdn_degradado_no_dispara_reglas_4_ni_5() -> None:
+    """R1: ``riot_cdn_local`` degradado NO es proxy — ni Regla 4 ni 5.
+
+    Solo-CDN degradado con internacional sano: ninguna regla matchea
+    aunque el CDN esté filtrado y muy por encima de su baseline.
+    """
+    probes = [p for p in _full_set() if p.provider != "riot_game_server"]
+    probes.append(_filtered("riot_cdn_local"))
+    probes.append(_probe("riot_cdn_local", avg_ms=200.0))
+    baselines = {
+        "riot_cdn_local": HistoricalBaseline("riot_cdn_local", 30, 15.0, 3.0, 30),
+        "riot_international": HistoricalBaseline(
+            "riot_international", 30, 20.0, 3.0, 30
+        ),
+    }
+    assert _rule4_riot_degraded(probes) is None
+    assert _rule5_riot_server_worse_than_baseline(probes, baselines) is None
+
+
+def test_r1_rule5_usa_internacional_aunque_cdn_perfecto_e_orden_invertido() -> None:
+    """R1/DoD: internacional >2x su baseline dispara aunque el CDN esté
+    perfecto y figure primero en la lista (orden invertido).
+    """
+    probes = [
+        _probe("google"),
+        _probe("cloudflare"),
+        _probe("quad9"),
+        _probe("riot_cdn_local", avg_ms=5.0),  # CDN perfecto, primero
+        _probe("riot_international", avg_ms=100.0),  # degradado vs baseline 20
+    ]
+    baselines = {
+        "riot_international": HistoricalBaseline(
+            "riot_international", 30, 20.0, 3.0, 30
+        ),
+        "riot_cdn_local": HistoricalBaseline("riot_cdn_local", 30, 15.0, 3.0, 30),
+    }
+    r = _rule5_riot_server_worse_than_baseline(probes, baselines)
+    assert r is not None
+    assert r.responsible_component == "riot"
+    assert "riot_international" in r.explanation[0]
 
 
 def test_rule5_no_baseline_no_match() -> None:
@@ -732,14 +789,16 @@ def test_constraint8_google_quad9_anomaly_degrades_safe_to_playable() -> None:
         _probe(
             "quad9", avg_ms=17.8
         ),  # baseline 12.6, stddev 0.5 -> threshold 13.6, 17.8 > 13.6 = anomalia
-        _probe("riot_public", avg_ms=20.0),  # sano
+        _probe("riot_international", avg_ms=20.0),  # sano
     ]
     baselines = {
         "local": HistoricalBaseline("local", 30, 5.0, 1.0, 30),
         "google": HistoricalBaseline("google", 30, 13.3, 0.5, 30),
         "cloudflare": HistoricalBaseline("cloudflare", 30, 12.0, 1.0, 30),
         "quad9": HistoricalBaseline("quad9", 30, 12.6, 0.5, 30),
-        "riot_public": HistoricalBaseline("riot_public", 30, 20.0, 2.0, 30),
+        "riot_international": HistoricalBaseline(
+            "riot_international", 30, 20.0, 2.0, 30
+        ),
     }
     rec = evaluate_recommendation(probes, baselines=baselines, **DEFAULTS)
 

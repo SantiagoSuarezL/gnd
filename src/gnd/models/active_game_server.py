@@ -12,7 +12,7 @@ dice qué tan precisa es la IP/port que tiene este VO:
   ``"lcu_gameflow"``. La máxima precisión posible sin Npcap.
 - ``"proxy_login"`` (default, backwards-compat): no se obtuvo IP real
   (sin lockfile, sin LCU, sin partida activa).   El caller debe caer al
-  proxy ``riot_public`` histórico (behavior pre-Fase 14).
+  proxy ``riot_international`` (R1; antes ``riot_public`` histórico).
 
 ``region_tag`` (opcional, default ``None``): ``platformId`` del LCU
 (ej. ``"LA1"``, ``"NA1"``, ``"EUW1"``). Se captura gratis del mismo

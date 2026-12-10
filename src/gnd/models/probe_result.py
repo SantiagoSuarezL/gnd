@@ -2,7 +2,9 @@
 
 TECHNICAL_SPEC.md §1: `stats` es None cuando outcome != SUCCESS.
 provider es la clave estable para histórico: "local" | "google" |
-"cloudflare" | "quad9" | "riot_public" | "riot_game_server".
+"cloudflare" | "quad9" | "riot_international" | "riot_cdn_local" |
+"riot_game_server". (``"riot_public"`` solo en filas históricas
+previas a R1, leídas vía alias legacy.)
 
 Fase 12a.4: `family` distingue ipv4 (default) de ipv6 (cuando el ISP
 asigna IPv6 y el usuario opt-in). Para la DB histórica, family es

@@ -49,13 +49,22 @@ class LeagueOfLegendsModule:
         settings = self._get_settings()
         if settings is None:
             return []
+        # R1: cada grupo declara su provider — ``riot_international``
+        # (proxy de las Reglas 4/5) y ``riot_cdn_local`` (senal de
+        # peering/CDN, no proxy), en v4 y en v6.
         v4 = [
-            GameEndpoint(host=h, provider="riot_public", family="ipv4")
-            for h in settings.targets.riot_public
+            GameEndpoint(host=h, provider="riot_international", family="ipv4")
+            for h in settings.targets.riot_international
+        ] + [
+            GameEndpoint(host=h, provider="riot_cdn_local", family="ipv4")
+            for h in settings.targets.riot_cdn_local
         ]
         v6 = [
-            GameEndpoint(host=h, provider="riot_public", family="ipv6")
-            for h in settings.targets.riot_public_ipv6
+            GameEndpoint(host=h, provider="riot_international", family="ipv6")
+            for h in settings.targets.riot_international_ipv6
+        ] + [
+            GameEndpoint(host=h, provider="riot_cdn_local", family="ipv6")
+            for h in settings.targets.riot_cdn_local_ipv6
         ]
         return v4 + v6
 

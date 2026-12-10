@@ -107,7 +107,24 @@ def build_series_source() -> SqliteSeriesDataSource:
     settings = get_settings()
     db_path = _resolve_db_path(settings.database.path)
     db_factory = SqliteConnectionFactory(db_path)
-    return SqliteSeriesDataSource(db_factory)
+    # R1: alias legacy en lecturas visuales — las filas históricas
+    # ``riot_public`` se asignan por host persistido a su grupo nuevo
+    # (la aplicación aporta provider legacy + hosts desde config).
+    return SqliteSeriesDataSource(
+        db_factory,
+        legacy_aliases={
+            "riot_international": (
+                "riot_public",
+                tuple(settings.targets.riot_international)
+                + tuple(settings.targets.riot_international_ipv6),
+            ),
+            "riot_cdn_local": (
+                "riot_public",
+                tuple(settings.targets.riot_cdn_local)
+                + tuple(settings.targets.riot_cdn_local_ipv6),
+            ),
+        },
+    )
 
 
 def build_live_match_session_repository() -> LiveMatchSessionRepository:
@@ -425,14 +442,17 @@ def build_run_full_diagnostics() -> (
         google_dns=settings.targets.google_dns,
         cloudflare=settings.targets.cloudflare,
         quad9=settings.targets.quad9,
-        riot_public=list(settings.targets.riot_public),
         game_process_names=set(settings.game_detection.process_names),
+        # R1: grupos Riot separados por rol desde config.targets.
+        riot_international=list(settings.targets.riot_international),
+        riot_cdn_local=list(settings.targets.riot_cdn_local),
         # Fase 12a.4: IPv6 opt-in desde config.targets.*_ipv6.
         # None / [] -> no spec v6 para ese provider.
         google_dns_ipv6=settings.targets.google_dns_ipv6,
         cloudflare_ipv6=settings.targets.cloudflare_ipv6,
         quad9_ipv6=settings.targets.quad9_ipv6,
-        riot_public_ipv6=list(settings.targets.riot_public_ipv6),
+        riot_international_ipv6=list(settings.targets.riot_international_ipv6),
+        riot_cdn_local_ipv6=list(settings.targets.riot_cdn_local_ipv6),
     )
 
     # --- Parametros (de config) ---
@@ -448,7 +468,7 @@ def build_run_full_diagnostics() -> (
         jitter_critical_ms=settings.thresholds.jitter_critical_ms,
         # Fase 12a.2: metrica DNS opt-in. Si dns.enabled=False en config,
         # la etapa se salta (sin overhead). Hosts vacios -> el use case
-        # cae a targets.riot_public como default sensato.
+        # cae a la union de grupos Riot de targets como default sensato.
         dns_enabled=settings.dns.enabled,
         dns_hosts=tuple(settings.dns.hosts),
         dns_timeout_ms=settings.dns.timeout_ms,

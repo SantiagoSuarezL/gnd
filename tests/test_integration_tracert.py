@@ -44,10 +44,10 @@ class TestIntegrationTraceroute:
         assert len(r.hops) >= 2
         assert r.hops[0].responded is True
 
-    def test_riot_public_auth_riotgames_com(self) -> None:
+    def test_riot_international_auth_riotgames_com(self) -> None:
         """auth.riotgames.com (resuelve a Cloudflare) -> tracert completo."""
         runner = RealTracerouteRunner()
-        r = runner.traceroute("auth.riotgames.com", "riot_public", 15, 1500)
+        r = runner.traceroute("auth.riotgames.com", "riot_international", 15, 1500)
         assert len(r.hops) >= 2
         assert r.hops[0].responded is True
 

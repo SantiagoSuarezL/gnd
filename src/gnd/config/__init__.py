@@ -30,15 +30,24 @@ class Targets(BaseModel):
     google_dns: str = "8.8.8.8"
     cloudflare: str = "1.1.1.1"
     quad9: str = "9.9.9.9"
-    riot_public: list[str] = Field(
-        default_factory=lambda: [
-            "auth.riotgames.com",
-            "lol.secure.dyn.riotcdn.net",
-        ],
+    # R1 (Mejoras de Run Diagnostics): los endpoints públicos de Riot se
+    # separan por rol — antes compartían el provider ``riot_public``.
+    # ``riot_international`` es el proxy de las Reglas 4/5;
+    # ``riot_cdn_local`` es solo señal de peering/CDN cercano.
+    riot_international: list[str] = Field(
+        default_factory=lambda: ["auth.riotgames.com"],
         description=(
-            "Hostnames/IPs de infraestructura publica de Riot. "
-            "Riot rota su infra (Cloudflare/Akamai); usar hostnames "
-            "en vez de IPs fijas. RealPingRunner resuelve DNS inline."
+            "Hostnames/IPs de infraestructura publica internacional de Riot "
+            "(transito via Cloudflare). Riot rota su infra (Cloudflare/"
+            "Akamai); usar hostnames en vez de IPs fijas. "
+            "RealPingRunner resuelve DNS inline."
+        ),
+    )
+    riot_cdn_local: list[str] = Field(
+        default_factory=lambda: ["lol.secure.dyn.riotcdn.net"],
+        description=(
+            "Hostnames/IPs del edge/CDN cercano de Riot. Senal de "
+            "peering/salida local; NO es proxy del game server."
         ),
     )
     # Fase 12a.4: IPv6 opt-in. Si not None, se ejecutan probes v6
@@ -48,7 +57,8 @@ class Targets(BaseModel):
     google_dns_ipv6: str | None = None
     cloudflare_ipv6: str | None = None
     quad9_ipv6: str | None = None
-    riot_public_ipv6: list[str] = Field(default_factory=list)
+    riot_international_ipv6: list[str] = Field(default_factory=list)
+    riot_cdn_local_ipv6: list[str] = Field(default_factory=list)
 
 
 class Probes(BaseModel):
@@ -214,9 +224,10 @@ class Dns(BaseModel):
     o env `GND_DNS__ENABLED=true`.
 
     `hosts`: lista de hostnames a resolver. Si vacia (default), la
-    etapa usa `targets.riot_public` + el hostname del gateway (cuando
-    aplique — IP del gateway no es hostname). Default sensato:
-    riot_public (Riot rota hostname, util saber si DNS responde lento).
+    etapa usa `targets.riot_international` + `targets.riot_cdn_local`
+    (+ el hostname del gateway cuando aplique — IP del gateway no es
+    hostname). Default sensato: los hosts publicos de Riot (Riot rota
+    hostname, util saber si DNS responde lento).
 
     `timeout_ms`: limite por host. Un host que excede se reporta como
     TIMEOUT y la corrida continua (EP §1.2).
@@ -227,7 +238,8 @@ class Dns(BaseModel):
         default_factory=list,
         description=(
             "Hostnames a resolver para medir tiempo DNS. Si vacio, la "
-            "etapa DNS usa targets.riot_public por defecto. Evitar IPs "
+            "etapa DNS usa targets.riot_international + "
+            "targets.riot_cdn_local por defecto. Evitar IPs "
             "(no tiene sentido medir DNS sobre una IP literal)."
         ),
     )

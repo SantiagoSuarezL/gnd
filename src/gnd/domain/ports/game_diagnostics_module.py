@@ -60,7 +60,7 @@ class GameDiagnosticsModule(Protocol):
          provider al ``ProbeResult`` del ping-al-server, y ``analysis/``
          lo usa como key de baseline — separado del provider
          ``public_endpoints`` para distinguir infraestructura pública del
-         servidor de partida real (mismo split que ``_PROVIDER_RIOT_PUBLIC``
+         servidor de partida real (mismo split que ``_PROVIDER_RIOT_INTERNATIONAL``
          vs ``_PROVIDER_RIOT_GAME_SERVER`` hoy).
 
     Contrato (EP §1.2): ``detect_active_server`` NUNCA lanza excepción
@@ -103,7 +103,7 @@ class GameDiagnosticsModule(Protocol):
         al server detectado, y ``analysis/`` lo usa como key de baseline
         — separado del provider de ``public_endpoints`` para distinguir
         la infraestructura pública del publisher del servidor de partida
-        real (ej. ``"riot_public"`` vs ``"riot_game_server"`` hoy).
+        real (ej. ``"riot_international"`` vs ``"riot_game_server"`` hoy).
         Un valor vacío inválido: el orquestador debe poder usarlo como
         ``provider`` de ``ProbeResult`` (no vacío, cadena estable).
         """

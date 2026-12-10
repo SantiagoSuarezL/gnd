@@ -84,7 +84,10 @@ def main() -> None:
     settings = get_settings()
     process_names = set(settings.game_detection.process_names)
     lcu_names = set(settings.game_detection.lcu_process_names)
-    riot_public_hostnames = settings.targets.riot_public
+    # R1: union de hosts publicos de Riot (internacional + CDN local).
+    riot_public_hostnames = list(settings.targets.riot_international) + list(
+        settings.targets.riot_cdn_local
+    )
     print(f"Process       : {sorted(process_names)}")
     print(f"LCU process   : {sorted(lcu_names)}")
     print(f"Riot public   : {riot_public_hostnames}")

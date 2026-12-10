@@ -27,6 +27,7 @@ from datetime import datetime
 
 from gnd.export import render_run_to_markdown
 from gnd.models.diagnostic_run import DiagnosticRun
+from gnd.models.recommendation import format_responsible_component
 from gnd.models.report_config import ReportConfig, ReportPeriod
 
 __all__ = ["compose_period_report", "period_to_label"]
@@ -89,13 +90,23 @@ def _render_aggregates(runs: list[DiagnosticRun]) -> list[str]:
 
     scores = [r.recommendation.score for r in runs]
     verdicts = [r.recommendation.verdict for r in runs]
-    components = [r.recommendation.responsible_component for r in runs]
+    # R1: normalizar CADA run con su veredicto antes de contar — mezclar
+    # `unknown` crudo con etiquetas formateadas contaría dos veces lo
+    # mismo (safe_to_play vs resto).
+    components = [
+        format_responsible_component(
+            r.recommendation.responsible_component, r.recommendation.verdict
+        )
+        for r in runs
+    ]
 
     avg_score = sum(scores) / len(scores)
     verdict_counts = Counter(verdicts)
     component_counts = Counter(components)
     most_common_component, most_common_component_count = (
-        component_counts.most_common(1)[0] if component_counts else ("unknown", 0)
+        component_counts.most_common(1)[0]
+        if component_counts
+        else ("sin determinar", 0)
     )
 
     lines = [

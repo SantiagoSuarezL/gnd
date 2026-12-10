@@ -370,7 +370,7 @@ def _targets_basic():
         google_dns="8.8.8.8",
         cloudflare="1.1.1.1",
         quad9="9.9.9.9",
-        riot_public=["auth.riotgames.com"],
+        riot_international=["auth.riotgames.com"],
         game_process_names={"League of Legends.exe"},
     )
 

@@ -29,8 +29,8 @@ class DiagnosticsRepository(Protocol):
     """Computa el baseline histórico de latencia por provider.
 
     TECHNICAL_SPEC.md §4.1: usa solo muestras SUCCESS del provider dado en
-    los últimos `period_days`. Nunca mezcla providers (§3: riot_public !=
-    riot_game_server).
+    los últimos `period_days`. Nunca mezcla providers (§3:
+    riot_international != riot_cdn_local != riot_game_server).
     """
 
     def get_latency_baseline(

@@ -52,12 +52,12 @@ class FakeSeriesDataSource:
         return self._cloudflare_vs_google
 
     def riot_latency_over_time(
-        self, *, provider: str = "riot_public", period_days: int = 30
+        self, *, provider: str = "riot_international", period_days: int = 30
     ) -> ChartDataSet:
         return self._riot_latency
 
     def best_hours_to_play(
-        self, *, provider: str = "riot_public", period_days: int = 30
+        self, *, provider: str = "riot_international", period_days: int = 30
     ) -> ChartDataSet:
         return self._best_hours
 

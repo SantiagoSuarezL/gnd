@@ -61,7 +61,7 @@ class TestRealTracerouteRunnerSuccess:
     def test_salto_sostenido_en_hop_6_detectado(self) -> None:
         """Salto sostenido real (hop 6: 74ms -> hop 7: 75ms) -> index 5."""
         runner = _runner_with_output(load_tracert_fixture("windows_salto_sostenido_en"))
-        r = runner.traceroute("104.16.119.50", "riot_public", 12, 1000)
+        r = runner.traceroute("104.16.119.50", "riot_international", 12, 1000)
         assert r.culprit_hop_index == 5  # hop 6 (0-based index 5)
         assert len(r.hops) == 7
 

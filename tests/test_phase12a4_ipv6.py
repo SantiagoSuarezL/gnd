@@ -70,7 +70,7 @@ def _targets_v4_only() -> DiagnosticTargets:
         google_dns="8.8.8.8",
         cloudflare="1.1.1.1",
         quad9="9.9.9.9",
-        riot_public=["auth.riotgames.com"],
+        riot_international=["auth.riotgames.com"],
         game_process_names=set(),
     )
 
@@ -82,12 +82,12 @@ def _targets_with_v6() -> DiagnosticTargets:
         google_dns="8.8.8.8",
         cloudflare="1.1.1.1",
         quad9="9.9.9.9",
-        riot_public=["auth.riotgames.com"],
+        riot_international=["auth.riotgames.com"],
         game_process_names=set(),
         google_dns_ipv6="2606:4700:4700::1111",
         cloudflare_ipv6="2606:4700:4700::1001",
         quad9_ipv6="2620:fe::fe",
-        riot_public_ipv6=["auth.riotgames.com"],
+        riot_international_ipv6=["auth.riotgames.com"],
     )
 
 
@@ -120,33 +120,33 @@ class TestHasAnyIpv6Target:
             google_dns="8.8.8.8",
             cloudflare="1.1.1.1",
             quad9="9.9.9.9",
-            riot_public=[],
+            riot_international=[],
             game_process_names=set(),
             google_dns_ipv6="2606:4700:4700::1111",
         )
         assert t.has_any_ipv6_target() is True
 
-    def test_true_cuando_riot_public_ipv6_no_vacio(self):
+    def test_true_cuando_riot_international_ipv6_no_vacio(self):
         t = DiagnosticTargets(
             gateway_ip="192.168.1.1",
             google_dns="8.8.8.8",
             cloudflare="1.1.1.1",
             quad9="9.9.9.9",
-            riot_public=[],
+            riot_international=[],
             game_process_names=set(),
-            riot_public_ipv6=["auth.riotgames.com"],
+            riot_international_ipv6=["auth.riotgames.com"],
         )
         assert t.has_any_ipv6_target() is True
 
-    def test_false_cuando_riot_public_ipv6_vacio(self):
+    def test_false_cuando_riot_international_ipv6_vacio(self):
         t = DiagnosticTargets(
             gateway_ip="192.168.1.1",
             google_dns="8.8.8.8",
             cloudflare="1.1.1.1",
             quad9="9.9.9.9",
-            riot_public=[],
+            riot_international=[],
             game_process_names=set(),
-            riot_public_ipv6=[],
+            riot_international_ipv6=[],
         )
         assert t.has_any_ipv6_target() is False
 
@@ -163,7 +163,7 @@ class TestOrquestadorDuplicaSpecsV6:
         ping = FakePingRunner()
         uc = _build_use_case(ping_runner=ping)
         uc.execute(_targets_v4_only(), _params())
-        # 4 fixos (gateway/google/cloudflare/quad9) + 1 riot_public = 5.
+        # 4 fixos (gateway/google/cloudflare/quad9) + 1 riot_international = 5.
         assert len(ping.calls) == 5
         assert all(c["family"] == "ipv4" for c in ping.calls)
 
@@ -173,7 +173,7 @@ class TestOrquestadorDuplicaSpecsV6:
         ping = FakePingRunner()
         uc = _build_use_case(ping_runner=ping)
         uc.execute(_targets_with_v6(), _params())
-        # 5 IPv4 + 4 IPv6 (google, cloudflare, quad9, riot_public).
+        # 5 IPv4 + 4 IPv6 (google, cloudflare, quad9, riot_international).
         assert len(ping.calls) == 9
         v6_calls = [c for c in ping.calls if c["family"] == "ipv6"]
         v4_calls = [c for c in ping.calls if c["family"] == "ipv4"]
@@ -199,8 +199,10 @@ class TestOrquestadorDuplicaSpecsV6:
         assert "google_dns:v6" in v6_names
         assert "cloudflare:v6" in v6_names
         assert "quad9:v6" in v6_names
-        # riot_public usa patron riot_public:<host>:v6
-        assert any(n.startswith("riot_public:") and n.endswith(":v6") for n in v6_names)
+        # riot_international usa patron riot_international:<host>:v6
+        assert any(
+            n.startswith("riot_international:") and n.endswith(":v6") for n in v6_names
+        )
 
     def test_parcial_v6_solo_seteados(self):
         """Si solo algunos *_ipv6 estan seteados, solo esos se duplican."""
@@ -209,7 +211,7 @@ class TestOrquestadorDuplicaSpecsV6:
             google_dns="8.8.8.8",
             cloudflare="1.1.1.1",
             quad9="9.9.9.9",
-            riot_public=[],
+            riot_international=[],
             game_process_names=set(),
             # Solo google y cloudflare seteados v6.
             google_dns_ipv6="2606:4700:4700::1111",
@@ -233,7 +235,7 @@ class TestOrquestadorDuplicaSpecsV6:
 
 class TestOrquestadorDuplicaTraceroutesV6:
     def test_sin_v6_solo_traceroutes_v4(self):
-        """Sin targets IPv6, solo 2 traceroutes v4 (cloudflare + riot_public)."""
+        """Sin targets IPv6, solo 2 traceroutes v4 (cloudflare + internacional)."""
         tracer = FakeTracerouteRunner()
         uc = _build_use_case(traceroute_runner=tracer)
         uc.execute(_targets_v4_only(), _params())
@@ -241,8 +243,8 @@ class TestOrquestadorDuplicaTraceroutesV6:
         assert all(c["family"] == "ipv4" for c in tracer.calls)
 
     def test_con_v6_duplica_traceroutes(self):
-        """Con cloudflare_ipv6 + riot_public_ipv6, se anaden 2 traceroutes v6
-        ademas de los 2 v4."""
+        """Con cloudflare_ipv6 + riot_international_ipv6, se anaden 2
+        traceroutes v6 ademas de los 2 v4."""
         tracer = FakeTracerouteRunner()
         uc = _build_use_case(traceroute_runner=tracer)
         uc.execute(_targets_with_v6(), _params())
@@ -463,5 +465,6 @@ class TestCompositionRootDefaults:
         assert targets.google_dns_ipv6 is None
         assert targets.cloudflare_ipv6 is None
         assert targets.quad9_ipv6 is None
-        assert targets.riot_public_ipv6 == []
+        assert targets.riot_international_ipv6 == []
+        assert targets.riot_cdn_local_ipv6 == []
         assert targets.has_any_ipv6_target() is False

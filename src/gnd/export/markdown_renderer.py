@@ -33,6 +33,7 @@ from gnd.models.diagnostic_run import DiagnosticRun
 from gnd.models.dns_measurement import DnsOutcome
 from gnd.models.network_interface import InterfaceType
 from gnd.models.probe_result import ProbeOutcomeKind
+from gnd.models.recommendation import format_responsible_component
 from gnd.models.traceroute import TracerouteResult
 
 __all__ = ["render_run_to_markdown"]
@@ -112,7 +113,8 @@ def _render_recommendation(run: DiagnosticRun) -> list[str]:
         "",
         f"**Resumen:** {rec.headline}",
         "",
-        f"**Componente responsable:** {rec.responsible_component}",
+        f"**Componente responsable:** "
+        f"{format_responsible_component(rec.responsible_component, rec.verdict)}",
         "",
         "### Explicación del motor de recomendación",
         "",

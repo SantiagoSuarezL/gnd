@@ -54,14 +54,14 @@ class SeriesDataSource(Protocol):
     def riot_latency_over_time(
         self,
         *,
-        provider: str = "riot_public",
+        provider: str = "riot_international",
         period_days: int = 30,
     ) -> ChartDataSet: ...
 
     def best_hours_to_play(
         self,
         *,
-        provider: str = "riot_public",
+        provider: str = "riot_international",
         period_days: int = 30,
         min_samples: int = 3,
     ) -> ChartDataSet: ...

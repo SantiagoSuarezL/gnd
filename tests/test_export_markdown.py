@@ -182,8 +182,22 @@ class TestRenderRecommendation:
         assert "**Resumen:** Todo OK" in md
 
     def test_incluye_componente_responsable(self) -> None:
+        # R1: unknown + safe_to_play nunca se muestra crudo en export.
         md = render_run_to_markdown(_run())
-        assert "**Componente responsable:** unknown" in md
+        assert "**Componente responsable:** ninguno (sin problemas detectados)" in md
+        assert "**Componente responsable:** unknown" not in md
+
+    def test_unknown_sin_safe_se_muestra_sin_determinar(self) -> None:
+        rec = Recommendation(
+            verdict="playable",
+            headline="h",
+            explanation=["x"],
+            responsible_component="unknown",
+            score=50,
+        )
+        md = render_run_to_markdown(_run(recommendation=rec))
+        assert "**Componente responsable:** sin determinar" in md
+        assert "**Componente responsable:** unknown" not in md
 
     def test_lista_explanation_numerada(self) -> None:
         md = render_run_to_markdown(_run())

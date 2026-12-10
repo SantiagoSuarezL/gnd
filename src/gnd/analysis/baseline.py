@@ -2,7 +2,15 @@
 
 TECHNICAL_SPEC.md §4.1: la comparacion usa avg + k*stddev (no promedio
 simple) para evitar falsos positivos por fluctuacion normal de red.
-Regla clave (§3): jamas mezclar providers — riot_public != riot_game_server.
+Regla clave (§3): jamas mezclar providers — riot_international !=
+riot_cdn_local != riot_game_server.
+
+Compatibilidad de lectura R1: las filas historicas guardadas con el
+provider legacy (``riot_public``) se pueden asignar en lectura al
+provider nuevo cuyo grupo de hosts contiene su ``target_ip``
+persistido, sin migracion de datos. Quien llama aporta el provider
+legacy y los hosts de cada grupo — este modulo no hardcodea
+conocimiento de ningun juego.
 
 Normalizacion del score (§4.2), documentada en codigo (ENGINEERING_PRINCIPLES.md §1.4):
   Cada componente se mapea a un valor 0-100 usando la formula documentada
@@ -14,6 +22,7 @@ from __future__ import annotations
 
 import sqlite3
 import statistics
+from collections.abc import Collection
 from datetime import datetime, timedelta
 
 from gnd.models.historical_baseline import HistoricalBaseline
@@ -29,6 +38,8 @@ def compute_baseline(
     period_days: int = 30,
     *,
     now: datetime | None = None,
+    legacy_provider: str | None = None,
+    legacy_hosts: Collection[str] | None = None,
 ) -> HistoricalBaseline:
     """Computa el baseline historico de latencia para un provider.
 
@@ -37,10 +48,19 @@ def compute_baseline(
 
     Args:
         conn: conexion SQLite con la tabla probe_results.
-        provider: clave del provider ('local', 'google', 'riot_public', etc.).
+        provider: clave del provider ('local', 'google',
+            'riot_international', etc.).
         period_days: ventana historica en dias (default 30).
         now: instante de referencia para el calculo del cutoff (inyectable
              para tests deterministas, EP §4).
+        legacy_provider: si se aporta junto con ``legacy_hosts``, las
+            filas historicas con ese provider cuyo ``target_ip``
+            pertenece a ``legacy_hosts`` se incluyen en este baseline
+            (compatibilidad de lectura R1, sin migracion ni doble
+            conteo: una fila solo puede pertenecer a un grupo).
+        legacy_hosts: hosts/targets del grupo nuevo (valores que
+            ``target_ip`` guarda en filas historicas — el host original
+            pasado al runner). Vacio/None = sin alias legacy.
 
     Returns:
         HistoricalBaseline con avg_ms, stddev_ms y sample_count.
@@ -49,14 +69,27 @@ def compute_baseline(
     ref = now or datetime.now()
     cutoff = (ref - timedelta(days=period_days)).isoformat()
 
-    rows = conn.execute(
-        """SELECT avg_ms FROM probe_results
-           WHERE provider = ?
-             AND outcome = 'SUCCESS'
-             AND timestamp >= ?
-           ORDER BY timestamp""",
-        (provider, cutoff),
-    ).fetchall()
+    hosts = tuple(dict.fromkeys(h for h in (legacy_hosts or ()) if h))
+    if legacy_provider and hosts:
+        placeholders = ",".join("?" * len(hosts))
+        rows = conn.execute(
+            f"""SELECT avg_ms FROM probe_results
+               WHERE (provider = ?
+                      OR (provider = ? AND target_ip IN ({placeholders})))
+                 AND outcome = 'SUCCESS'
+                 AND timestamp >= ?
+               ORDER BY timestamp""",
+            (provider, legacy_provider, *hosts, cutoff),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """SELECT avg_ms FROM probe_results
+               WHERE provider = ?
+                 AND outcome = 'SUCCESS'
+                 AND timestamp >= ?
+               ORDER BY timestamp""",
+            (provider, cutoff),
+        ).fetchall()
 
     samples = [r[0] for r in rows if r[0] is not None]
 

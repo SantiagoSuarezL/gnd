@@ -91,7 +91,9 @@ def test_icmp_loss_total_tcp_open_es_filtered() -> None:
         process_runner=_StubProcess(load_fixture("windows_all_timeout"))
     )
     with patch("gnd.network.tcp_syn_probe.probe", side_effect=_tcp_open):
-        r = runner.ping("104.160.136.3", "riot_public", "riot_public", 5, 1000)
+        r = runner.ping(
+            "104.160.136.3", "riot_international", "riot_international", 5, 1000
+        )
     assert r.outcome is ProbeOutcomeKind.FILTERED
     assert r.stats is None
 
@@ -104,7 +106,9 @@ def test_icmp_loss_total_tcp_rejected_es_filtered() -> None:
         process_runner=_StubProcess(load_fixture("linux_all_timeout"))
     )
     with patch("gnd.network.tcp_syn_probe.probe", side_effect=_rejected):
-        r = runner.ping("104.160.136.3", "riot_public", "riot_public", 5, 1000)
+        r = runner.ping(
+            "104.160.136.3", "riot_international", "riot_international", 5, 1000
+        )
     assert r.outcome is ProbeOutcomeKind.FILTERED
     assert r.stats is None
 
@@ -271,7 +275,9 @@ def test_ping_with_hostname_resolves_and_uses_resolved_ip() -> None:
         runner = RealPingRunner(
             process_runner=_StubProcess(load_fixture("linux_success"))
         )
-        r = runner.ping("auth.riotgames.com", "auth_riot", "riot_public", 2, 1000)
+        r = runner.ping(
+            "auth.riotgames.com", "auth_riot", "riot_international", 2, 1000
+        )
     # target_ip = hostname original (estable), no la IP resuelta
     assert r.target_ip == "auth.riotgames.com"
     assert r.target_name == "auth_riot"

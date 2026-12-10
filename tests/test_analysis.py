@@ -50,6 +50,7 @@ def _insert_probe(
     packet_loss_pct: float = 0.0,
     jitter_ms: float = 2.0,
     timestamp: datetime | None = None,
+    target_ip: str = "1.2.3.4",
 ) -> None:
     ts = (timestamp or datetime.now()).isoformat()
     conn.execute(
@@ -61,7 +62,7 @@ def _insert_probe(
         (
             run_id,
             f"target-{provider}",
-            "1.2.3.4",
+            target_ip,
             provider,
             outcome,
             avg_ms if outcome == "SUCCESS" else None,
@@ -109,7 +110,7 @@ def _insert_run(
 def _populate_30day_dataset(conn: sqlite3.Connection) -> None:
     """Poblacion de 30 dias de latencias normales + anomalia dia 31.
 
-    Providers: riot_public (20ms estable), riot_game_server (25ms estable),
+    Providers: riot_international (20ms estable), riot_game_server (25ms estable),
     google (10ms), cloudflare (12ms), quad9 (11ms), local (5ms).
     Dia 31: riot_game_server salta a 120ms (anomalia detectable).
     """
@@ -122,7 +123,7 @@ def _populate_30day_dataset(conn: sqlite3.Connection) -> None:
             conn,
             f"day-{day:02d}",
             [
-                ("riot_public", 20.0),
+                ("riot_international", 20.0),
                 ("riot_game_server", 25.0),
                 ("google", 10.0),
                 ("cloudflare", 12.0),
@@ -138,7 +139,7 @@ def _populate_30day_dataset(conn: sqlite3.Connection) -> None:
         conn,
         "day-31-anomaly",
         [
-            ("riot_public", 20.0),
+            ("riot_international", 20.0),
             ("riot_game_server", 120.0),  # anomalia
             ("google", 10.0),
             ("cloudflare", 12.0),
@@ -221,19 +222,19 @@ def test_baseline_respects_period_days() -> None:
 
 
 def test_baseline_never_mixes_providers() -> None:
-    """TECHNICAL_SPEC.md §3: riot_public y riot_game_server NUNCA se mezclan.
+    """TECHNICAL_SPEC.md §3: riot_international y riot_game_server NUNCA se mezclan.
 
     Mismo patron de rigor que Fase 3, ahora a nivel de logica de analisis.
     """
     conn = _conn()
     now = datetime.now()
 
-    # 10 samples de riot_public a 20ms
+    # 10 samples de riot_international a 20ms
     for i in range(10):
         _insert_probe(
             conn,
             f"pub-{i}",
-            "riot_public",
+            "riot_international",
             20.0,
             timestamp=now - timedelta(days=10 - i),
         )
@@ -248,7 +249,7 @@ def test_baseline_never_mixes_providers() -> None:
             timestamp=now - timedelta(days=10 - i),
         )
 
-    baseline_public = compute_baseline(conn, "riot_public", 30, now=now)
+    baseline_public = compute_baseline(conn, "riot_international", 30, now=now)
     baseline_game = compute_baseline(conn, "riot_game_server", 30, now=now)
 
     # Verificar que los promedios son distintos (no mezclados)
@@ -259,6 +260,111 @@ def test_baseline_never_mixes_providers() -> None:
 
     # Si se hubieran mezclado, ambos tendrian avg=60 y sample_count=20
     assert baseline_public.avg_ms != baseline_game.avg_ms
+
+
+def test_baseline_legacy_alias_maps_rows_by_target_ip() -> None:
+    """R1: filas ``riot_public`` legacy cuentan para su grupo nuevo
+    segun ``target_ip`` — sin mezcla entre grupos ni doble conteo.
+    """
+    conn = _conn()
+    now = datetime.now()
+    legacy_provider = "riot_public"
+    intl_hosts = ("auth.riotgames.com",)
+    cdn_hosts = ("lol.secure.dyn.riotcdn.net",)
+
+    # Legacy: 2 internacionales a 80ms, 2 CDN a 10ms, 1 de otro host.
+    for i in range(2):
+        _insert_probe(
+            conn,
+            f"legacy-intl-{i}",
+            legacy_provider,
+            80.0,
+            timestamp=now - timedelta(days=5),
+            target_ip=intl_hosts[0],
+        )
+        _insert_probe(
+            conn,
+            f"legacy-cdn-{i}",
+            legacy_provider,
+            10.0,
+            timestamp=now - timedelta(days=5),
+            target_ip=cdn_hosts[0],
+        )
+    _insert_probe(
+        conn,
+        "legacy-other",
+        legacy_provider,
+        500.0,
+        timestamp=now - timedelta(days=5),
+        target_ip="other.example",
+    )
+    # Nuevas: 1 internacional a 60ms.
+    _insert_probe(
+        conn,
+        "new-intl-0",
+        "riot_international",
+        60.0,
+        timestamp=now - timedelta(days=1),
+        target_ip=intl_hosts[0],
+    )
+
+    baseline_intl = compute_baseline(
+        conn,
+        "riot_international",
+        30,
+        now=now,
+        legacy_provider=legacy_provider,
+        legacy_hosts=intl_hosts,
+    )
+    # 80, 80 legacy + 60 nuevo = avg 73.33, n=3 (sin CDN ni otro host)
+    assert baseline_intl.sample_count == 3
+    assert baseline_intl.avg_ms == pytest.approx((80.0 + 80.0 + 60.0) / 3, abs=0.1)
+
+    baseline_cdn = compute_baseline(
+        conn,
+        "riot_cdn_local",
+        30,
+        now=now,
+        legacy_provider=legacy_provider,
+        legacy_hosts=cdn_hosts,
+    )
+    assert baseline_cdn.sample_count == 2
+    assert baseline_cdn.avg_ms == pytest.approx(10.0, abs=0.1)
+
+    # Sin alias, el provider nuevo solo ve sus filas propias.
+    baseline_sin_alias = compute_baseline(conn, "riot_international", 30, now=now)
+    assert baseline_sin_alias.sample_count == 1
+    assert baseline_sin_alias.avg_ms == pytest.approx(60.0, abs=0.1)
+
+    # Las filas legacy quedan intactas en la tabla (fidelidad histórica).
+    rows = conn.execute(
+        "SELECT COUNT(*) FROM probe_results WHERE provider = 'riot_public'"
+    ).fetchone()
+    assert rows[0] == 5
+
+
+def test_baseline_legacy_alias_sin_hosts_no_suma() -> None:
+    """Alias sin hosts (o vacio) no agrega filas — nunca SQL invalido."""
+    conn = _conn()
+    now = datetime.now()
+    _insert_probe(
+        conn,
+        "legacy-0",
+        "riot_public",
+        80.0,
+        timestamp=now,
+        target_ip="auth.riotgames.com",
+    )
+    for hosts in (None, (), ("",)):
+        baseline = compute_baseline(
+            conn,
+            "riot_international",
+            30,
+            now=now,
+            legacy_provider="riot_public",
+            legacy_hosts=hosts,
+        )
+        assert baseline.sample_count == 0
 
 
 def test_baseline_30day_dataset_anomaly_detection() -> None:

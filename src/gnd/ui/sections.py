@@ -22,7 +22,7 @@ from tkinter import ttk
 from typing import Any
 
 from gnd.models.probe_result import ProbeOutcomeKind, ProbeResult
-from gnd.models.recommendation import Recommendation
+from gnd.models.recommendation import Recommendation, format_responsible_component
 from gnd.models.traceroute import TracerouteResult
 from gnd.monitoring.aggregator import format_anomalies_text
 from gnd.ui.theme import ACCENT, BG_ALT, BORDER, FG, FONT_MONO, VERDICT_COLORS
@@ -58,15 +58,11 @@ def _fmt_ms(v: float | None) -> str:
 def _fmt_responsible(rec: Recommendation) -> str:
     """Etiqueta honesta del componente responsable.
 
-    ``unknown`` es el default del motor cuando ninguna regla matcheó: no es
-    un dato faltante, es "nada es responsable". Mostrarlo tal cual se lee
-    como bug de la app.
+    Delega en el helper compartido R1: ``unknown`` es el default del
+    motor cuando ninguna regla matcheó — mostrarlo crudo se lee como
+    bug de la app.
     """
-    if rec.responsible_component != "unknown":
-        return rec.responsible_component
-    if rec.verdict == "safe_to_play":
-        return "ninguno (sin problemas detectados)"
-    return "sin determinar"
+    return format_responsible_component(rec.responsible_component, rec.verdict)
 
 
 def _format_probe_anomalies(probes: list[ProbeResult]) -> str:

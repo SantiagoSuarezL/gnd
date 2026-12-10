@@ -73,7 +73,9 @@ def main() -> None:
         "3) RIOT PUBLIC — 104.160.136.3 (IP legacy; desde LATAM suele ser"
         " TIMEOUT real, no FILTERED)"
     )
-    r = runner.ping("104.160.136.3", "riot_public", "riot_public", 3, 1000)
+    r = runner.ping(
+        "104.160.136.3", "riot_international", "riot_international", 3, 1000
+    )
     print(f"  outcome = {r.outcome.name}")
     print(f"  stats   = {r.stats}")
     probe_tcp("104.160.136.3", 443)
@@ -122,7 +124,7 @@ def main() -> None:
         ("8.8.8.8", "google_dns", "google"),
         ("1.1.1.1", "cloudflare", "cloudflare"),
         ("9.9.9.9", "quad9", "quad9"),
-        ("104.160.136.3", "riot_public", "riot_public"),
+        ("104.160.136.3", "riot_international", "riot_international"),
         ("203.0.113.42", "test_net", "local"),
     ]:
         results.append(runner3.ping(ip, name, prov, 3, 1000))

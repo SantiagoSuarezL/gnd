@@ -224,13 +224,14 @@ class TestRealDnsResolver:
 # ---------------------------------------------------------------------------
 
 
-def _targets_with_riot_public():
+def _targets_with_riot_hosts():
     return DiagnosticTargets(
         gateway_ip="192.168.1.1",
         google_dns="8.8.8.8",
         cloudflare="1.1.1.1",
         quad9="9.9.9.9",
-        riot_public=["auth.riotgames.com"],
+        riot_international=["auth.riotgames.com"],
+        riot_cdn_local=["lol.secure.dyn.riotcdn.net"],
         game_process_names={"League of Legends.exe"},
     )
 
@@ -295,7 +296,7 @@ class TestRunFullDiagnosticsDnsStage:
             dns_timeout_ms=1000,
             dns_include_ipv6=False,
         )
-        run = uc.execute(_targets_with_riot_public(), params)
+        run = uc.execute(_targets_with_riot_hosts(), params)
         assert run.dns_results == ()
         assert len(resolver.calls) == 0
 
@@ -303,7 +304,7 @@ class TestRunFullDiagnosticsDnsStage:
         resolver = FakeDnsResolver()
         uc = _build_use_case(resolver)
         run = uc.execute(
-            _targets_with_riot_public(),
+            _targets_with_riot_hosts(),
             _params_with_dns_enabled(hosts=["auth.riotgames.com"]),
         )
         assert len(run.dns_results) == 1
@@ -311,23 +312,26 @@ class TestRunFullDiagnosticsDnsStage:
         assert run.dns_results[0].outcome is DnsOutcome.SUCCESS
         assert len(resolver.calls) == 1
 
-    def test_dns_default_hosts_use_riot_public_when_empty(self):
-        # dns_hosts=() -> el use case cae a targets.riot_public.
+    def test_dns_default_hosts_use_riot_hosts_union_when_empty(self):
+        # dns_hosts=() -> el use case cae a la union de grupos Riot
+        # de targets (internacional primero, CDN despues) — R1.
         resolver = FakeDnsResolver()
         uc = _build_use_case(resolver)
         run = uc.execute(
-            _targets_with_riot_public(),
+            _targets_with_riot_hosts(),
             _params_with_dns_enabled(),
         )
-        assert len(run.dns_results) == 1
-        assert run.dns_results[0].hostname == "auth.riotgames.com"
+        assert [d.hostname for d in run.dns_results] == [
+            "auth.riotgames.com",
+            "lol.secure.dyn.riotcdn.net",
+        ]
 
     def test_dns_filters_ip_literals_from_hosts(self):
         # Una IP literal en el config no tiene sentido para DNS; se filtra.
         resolver = FakeDnsResolver()
         uc = _build_use_case(resolver)
         run = uc.execute(
-            _targets_with_riot_public(),
+            _targets_with_riot_hosts(),
             _params_with_dns_enabled(
                 hosts=["8.8.8.8", "1.1.1.1", "auth.riotgames.com"]
             ),
@@ -341,7 +345,7 @@ class TestRunFullDiagnosticsDnsStage:
         resolver = FakeDnsResolver()
         uc = _build_use_case(resolver)
         run = uc.execute(
-            _targets_with_riot_public(),
+            _targets_with_riot_hosts(),
             _params_with_dns_enabled(hosts=["h"], include_ipv6=True),
         )
         # 2 calls: 1 ipv4 + 1 ipv6
@@ -365,7 +369,7 @@ class TestRunFullDiagnosticsDnsStage:
         )
         uc = _build_use_case(resolver)
         run = uc.execute(
-            _targets_with_riot_public(),
+            _targets_with_riot_hosts(),
             _params_with_dns_enabled(hosts=["slowhost.test"]),
         )
         assert len(run.dns_results) == 1
@@ -381,7 +385,7 @@ class TestRunFullDiagnosticsDnsStage:
 
         uc = _build_use_case(BadResolver())
         run = uc.execute(
-            _targets_with_riot_public(),
+            _targets_with_riot_hosts(),
             _params_with_dns_enabled(hosts=["x"]),
         )
         assert len(run.dns_results) == 1

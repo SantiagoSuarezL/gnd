@@ -29,6 +29,7 @@ from gnd.logging import RunContextAdapter
 from gnd.models.active_game_server import ActiveGameServerInfo
 from gnd.models.diagnostic_run import DiagnosticRun
 from gnd.models.dns_measurement import DnsOutcome, DnsResolution
+from gnd.models.game_endpoint import GameEndpoint
 from gnd.models.historical_baseline import HistoricalBaseline
 from gnd.models.network_interface import NetworkInterfaceSnapshot
 from gnd.models.probe_result import ProbeOutcomeKind, ProbeResult
@@ -51,8 +52,12 @@ _PROVIDER_LOCAL = "local"
 _PROVIDER_GOOGLE = "google"
 _PROVIDER_CLOUDFLARE = "cloudflare"
 _PROVIDER_QUAD9 = "quad9"
-_PROVIDER_RIOT_PUBLIC = "riot_public"
+_PROVIDER_RIOT_INTERNATIONAL = "riot_international"
+_PROVIDER_RIOT_CDN_LOCAL = "riot_cdn_local"
 _PROVIDER_RIOT_GAME_SERVER = "riot_game_server"
+# R1: provider histórico previo al rename. Solo se usa en lectura
+# (alias de baseline) — nunca se persiste un probe nuevo con este valor.
+_PROVIDER_RIOT_PUBLIC_LEGACY = "riot_public"
 
 
 def _looks_like_ip_literal(s: str) -> bool:
@@ -94,14 +99,20 @@ class DiagnosticTargets:
     google_dns: str
     cloudflare: str
     quad9: str
-    riot_public: list[str]
     game_process_names: set[str]
+    # R1: endpoints públicos de Riot separados por rol. Lista vacía =
+    # grupo no configurado (sin probes de ese provider).
+    # ``riot_international`` alimenta traceroute y baselines legacy;
+    # ``riot_cdn_local`` se persiste y se muestra pero no es proxy.
+    riot_international: list[str] = field(default_factory=list)
+    riot_cdn_local: list[str] = field(default_factory=list)
     # Fase 12a.4: targets IPv6 opt-in ( külön de los IPv4).
     # None / [] => no se duplica spec v6 para ese provider.
     google_dns_ipv6: str | None = None
     cloudflare_ipv6: str | None = None
     quad9_ipv6: str | None = None
-    riot_public_ipv6: list[str] = field(default_factory=list)
+    riot_international_ipv6: list[str] = field(default_factory=list)
+    riot_cdn_local_ipv6: list[str] = field(default_factory=list)
 
     def has_any_ipv6_target(self) -> bool:
         """True si al menos un target IPv6 esta seteado (habilita specs v6)."""
@@ -110,7 +121,8 @@ class DiagnosticTargets:
                 self.google_dns_ipv6 is not None,
                 self.cloudflare_ipv6 is not None,
                 self.quad9_ipv6 is not None,
-                bool(self.riot_public_ipv6),
+                bool(self.riot_international_ipv6),
+                bool(self.riot_cdn_local_ipv6),
             )
         )
 
@@ -168,11 +180,13 @@ class RunFullDiagnostics:
         # orquestador consume ``module.public_endpoints()`` para las specs
         # de Riot y ``module.process_names()`` + ``module.detect_active_server()``
         # para la detección de partida activa — ignorando los campos
-        # Riot-hardcodeados de ``DiagnosticTargets`` (``riot_public``,
-        # ``riot_public_ipv6``, ``game_process_names``). Si es ``None``
+        # Riot-hardcodeados de ``DiagnosticTargets`` (grupos
+        # ``riot_international``/``riot_cdn_local`` v4+v6,
+        # ``game_process_names``). Si es ``None``
         # (backwards-compat con tests pre-13.2 y prod hasta 13.2b), cae al
         # path Riot hardcodeado de hoy: usa ``connection_inspector`` +
-        # ``targets.game_process_names`` + ``targets.riot_public``. Esto
+        # ``targets.game_process_names`` + los grupos Riot de
+        # ``targets``. Esto
         # permite migrar callers incrementalmente sin romper los 843 tests.
         game_module: GameDiagnosticsModule | None = None,
     ) -> None:
@@ -253,8 +267,10 @@ class RunFullDiagnostics:
             "run.start",
             extra={
                 "event": "run.start",
-                "ping_count": len(targets.riot_public) + 4,  # 4 fixos + riot_public
-                "traceroute_count": 1 + (1 if targets.riot_public else 0),
+                "ping_count": len(targets.riot_international)
+                + len(targets.riot_cdn_local)
+                + 4,  # 4 fixos + grupos Riot
+                "traceroute_count": 1 + (1 if targets.riot_international else 0),
                 "dns_enabled": params.dns_enabled,
                 "inspect_interface_enabled": params.inspect_interface_enabled,
                 # Fase 12a.4: si hay targets IPv6 seteados, el run incluye
@@ -298,9 +314,9 @@ class RunFullDiagnostics:
         # ``game_module`` inyectado, los endpoints provienen de
         # ``module.public_endpoints()`` (list[GameEndpoint] — el módulo es
         # dueño del host + provider + family). Si no, backwards-compat:
-        # cae al path Riot hardcodeado (``targets.riot_public`` v4 +
-        # ``targets.riot_public_ipv6`` v6) — preserva el esquema de
-        # target_name ``riot_public:{host}`` (v4) y ``riot_public:{host}:v6``
+        # cae al path Riot hardcodeado (R1: grupos ``riot_international``
+        # y ``riot_cdn_local`` v4 + v6, cada uno con su provider) —
+        # target_name ``{provider}:{host}`` (v4) y ``{provider}:{host}:v6``
         # que analysis/UI ya dependen.
         if self._game_module is not None:
             for ep in self._game_module.public_endpoints():
@@ -314,9 +330,23 @@ class RunFullDiagnostics:
                     )
                 )
         else:
-            for host in targets.riot_public:
+            for host in targets.riot_international:
                 ping_specs.append(
-                    (host, f"riot_public:{host}", _PROVIDER_RIOT_PUBLIC, "ipv4")
+                    (
+                        host,
+                        f"{_PROVIDER_RIOT_INTERNATIONAL}:{host}",
+                        _PROVIDER_RIOT_INTERNATIONAL,
+                        "ipv4",
+                    )
+                )
+            for host in targets.riot_cdn_local:
+                ping_specs.append(
+                    (
+                        host,
+                        f"{_PROVIDER_RIOT_CDN_LOCAL}:{host}",
+                        _PROVIDER_RIOT_CDN_LOCAL,
+                        "ipv4",
+                    )
                 )
         # Specs IPv6 de internet health: solo si el usuario seteo
         # targets.*_ipv6 en config (estos no son del juego, son probes de
@@ -344,17 +374,26 @@ class RunFullDiagnostics:
             )
         if targets.quad9_ipv6 is not None:
             ping_specs.append((targets.quad9_ipv6, "quad9:v6", _PROVIDER_QUAD9, "ipv6"))
-        # Specs v6 del juego: si no hay game_module, cae a riot_public_ipv6
-        # (backwards-compat). Si hay game_module, los endpoints v6 ya
-        # vienen incluidos en module.public_endpoints() (el módulo los
-        # construye con family='ipv6') — no duplicar.
+        # Specs v6 del juego: si no hay game_module, cae a los grupos
+        # *_ipv6 de Riot (backwards-compat). Si hay game_module, los
+        # endpoints v6 ya vienen incluidos en module.public_endpoints()
+        # (el módulo los construye con family='ipv6') — no duplicar.
         if self._game_module is None:
-            for host in targets.riot_public_ipv6:
+            for host in targets.riot_international_ipv6:
                 ping_specs.append(
                     (
                         host,
-                        f"riot_public:{host}:v6",
-                        _PROVIDER_RIOT_PUBLIC,
+                        f"{_PROVIDER_RIOT_INTERNATIONAL}:{host}:v6",
+                        _PROVIDER_RIOT_INTERNATIONAL,
+                        "ipv6",
+                    )
+                )
+            for host in targets.riot_cdn_local_ipv6:
+                ping_specs.append(
+                    (
+                        host,
+                        f"{_PROVIDER_RIOT_CDN_LOCAL}:{host}:v6",
+                        _PROVIDER_RIOT_CDN_LOCAL,
                         "ipv6",
                     )
                 )
@@ -476,42 +515,48 @@ class RunFullDiagnostics:
 
         # --- Etapa 4: traceroutes en paralelo ---
         # Heuristic: traceroute a cloudflare (proxy de ruta internacional)
-        # y al primer endpoint del juego (proxy de ruta al publisher).
+        # y al endpoint de juego (proxy de ruta al publisher).
         # 2 en paralelo = ~7s vs ~14s en serie.
-        # Fase 13.2: si hay game_module, el primer endpoint del juego
-        # viene de module.public_endpoints()[0] (respetando el provider
-        # del módulo — ej. "riot_public" para LoL). Si no, cae al
-        # targets.riot_public[0] hardcodeado (backwards-compat).
-        # Fase 12a.4: si hay targets IPv6 seteados, duplicamos specs v6.
+        # R1: el endpoint de juego se selecciona por provider/familia
+        # (``riot_international`` para LoL), NO por orden de lista — si
+        # el internacional no está configurado, no se sustituye por el
+        # CDN. Fase 12a.4: si hay targets IPv6, duplicamos specs v6.
         traceroute_specs: list[tuple[str, str, str]] = [
             (targets.cloudflare, _PROVIDER_CLOUDFLARE, "ipv4"),
         ]
+        game_endpoints: list[GameEndpoint] = []
         if self._game_module is not None:
             game_endpoints = self._game_module.public_endpoints()
-            for ep in game_endpoints:
-                if ep.family == "ipv4":
-                    traceroute_specs.append((ep.host, ep.provider, "ipv4"))
-                    break  # solo el primer v4 del juego como proxy de ruta
-        elif targets.riot_public:
+            ep_v4 = self._select_game_traceroute_endpoint(game_endpoints, "ipv4")
+            if ep_v4 is not None:
+                traceroute_specs.append((ep_v4.host, ep_v4.provider, "ipv4"))
+        elif targets.riot_international:
             traceroute_specs.append(
-                (targets.riot_public[0], _PROVIDER_RIOT_PUBLIC, "ipv4")
+                (
+                    targets.riot_international[0],
+                    _PROVIDER_RIOT_INTERNATIONAL,
+                    "ipv4",
+                )
             )
         # Specs v6 (opt-in): Cloudflare DNS v6 siempre es buen proxy de
-        # ruta internacional IPv6. El endpoint v6 del juego: si hay
-        # game_module viene incluido en public_endpoints (tomamos el 1er
-        # ipv6); si no, cae a targets.riot_public_ipv6[0] (backwards-compat).
+        # ruta internacional IPv6. El endpoint v6 del juego sigue el
+        # mismo criterio R1 por familia; sin módulo cae a
+        # targets.riot_international_ipv6[0] (backwards-compat).
         if targets.cloudflare_ipv6 is not None:
             traceroute_specs.append(
                 (targets.cloudflare_ipv6, _PROVIDER_CLOUDFLARE, "ipv6")
             )
         if self._game_module is not None:
-            for ep in game_endpoints:
-                if ep.family == "ipv6":
-                    traceroute_specs.append((ep.host, ep.provider, "ipv6"))
-                    break
-        elif targets.riot_public_ipv6:
+            ep_v6 = self._select_game_traceroute_endpoint(game_endpoints, "ipv6")
+            if ep_v6 is not None:
+                traceroute_specs.append((ep_v6.host, ep_v6.provider, "ipv6"))
+        elif targets.riot_international_ipv6:
             traceroute_specs.append(
-                (targets.riot_public_ipv6[0], _PROVIDER_RIOT_PUBLIC, "ipv6")
+                (
+                    targets.riot_international_ipv6[0],
+                    _PROVIDER_RIOT_INTERNATIONAL,
+                    "ipv6",
+                )
             )
 
         notify(f"Traceroutes en paralelo: {len(traceroute_specs)} rutas")
@@ -555,13 +600,27 @@ class RunFullDiagnostics:
                     _PROVIDER_GOOGLE,
                     _PROVIDER_CLOUDFLARE,
                     _PROVIDER_QUAD9,
-                    _PROVIDER_RIOT_PUBLIC,
+                    _PROVIDER_RIOT_INTERNATIONAL,
+                    _PROVIDER_RIOT_CDN_LOCAL,
                     _PROVIDER_RIOT_GAME_SERVER,
                 ):
+                    # R1: alias legacy en lectura — las filas viejas
+                    # ``riot_public`` cuyo host persistido pertenece a
+                    # este grupo cuentan para su baseline nuevo.
+                    legacy_kwargs: dict[str, object] = {}
+                    if provider in (
+                        _PROVIDER_RIOT_INTERNATIONAL,
+                        _PROVIDER_RIOT_CDN_LOCAL,
+                    ):
+                        legacy_kwargs = {
+                            "legacy_provider": _PROVIDER_RIOT_PUBLIC_LEGACY,
+                            "legacy_hosts": self._legacy_hosts_for(provider, targets),
+                        }
                     baselines[provider] = compute_baseline(
                         baseline_conn,
                         provider=provider,
                         period_days=params.baseline_period_days,
+                        **legacy_kwargs,  # type: ignore[arg-type]
                     )
             finally:
                 baseline_conn.close()
@@ -769,6 +828,56 @@ class RunFullDiagnostics:
             )
             return None
 
+    @staticmethod
+    def _select_game_traceroute_endpoint(
+        endpoints: list[GameEndpoint],
+        family: str,
+    ) -> GameEndpoint | None:
+        """Endpoint de traceroute de juego para una familia (R1).
+
+        Prioridad: el endpoint ``riot_international`` de la familia
+        (proxy explícito de ruta a Riot), sin importar su posición en
+        la lista. Si el módulo no es de Riot (p. ej. Valorant con
+        ``valorant_public``), se conserva el comportamiento histórico:
+        el primer endpoint de la familia que no sea el CDN local.
+        Devuelve ``None`` si solo hay CDN local configurado — el CDN
+        nunca sustituye al internacional (R1).
+        """
+        candidates = [ep for ep in endpoints if ep.family == family]
+        for ep in candidates:
+            if ep.provider == _PROVIDER_RIOT_INTERNATIONAL:
+                return ep
+        for ep in candidates:
+            if ep.provider != _PROVIDER_RIOT_CDN_LOCAL:
+                return ep
+        return None
+
+    def _legacy_hosts_for(
+        self,
+        provider: str,
+        targets: DiagnosticTargets,
+    ) -> tuple[str, ...]:
+        """Hosts del grupo ``provider`` para el alias legacy R1.
+
+        Fuente: ``game_module.public_endpoints()`` si hay módulo (el
+        módulo es dueño de sus endpoints); si no, los campos de
+        ``DiagnosticTargets``. Incluye v4 y v6 (el baseline no filtra
+        por familia).
+        """
+        if self._game_module is not None:
+            return tuple(
+                ep.host
+                for ep in self._game_module.public_endpoints()
+                if ep.provider == provider
+            )
+        if provider == _PROVIDER_RIOT_INTERNATIONAL:
+            return tuple(targets.riot_international) + tuple(
+                targets.riot_international_ipv6
+            )
+        if provider == _PROVIDER_RIOT_CDN_LOCAL:
+            return tuple(targets.riot_cdn_local) + tuple(targets.riot_cdn_local_ipv6)
+        return ()
+
     def _resolve_dns_hosts(
         self,
         params: DiagnosticParams,
@@ -778,8 +887,10 @@ class RunFullDiagnostics:
 
         Prioridad:
         1. Si `params.dns_hosts` no es vacío, usarlo (override del usuario).
-        2. Si no, caer a `targets.riot_public` (sensato default: Riot rota
-           hostname dentro de CDN/hosting, util saber si DNS responde lento).
+        2. Si no, caer a la unión de los grupos Riot de ``targets``
+           (``riot_international`` + ``riot_cdn_local``; sensato
+           default: Riot rota hostname dentro de CDN/hosting, util
+           saber si DNS responde lento).
         Se omiten strings que perezcan IPs literales (no tiene sentido
         medir DNS sobre una IP — `socket.getaddrinfo` lo resuelve trivial).
         """
@@ -787,7 +898,9 @@ class RunFullDiagnostics:
         if params.dns_hosts:
             candidate = params.dns_hosts
         else:
-            candidate = tuple(targets.riot_public)
+            candidate = tuple(targets.riot_international) + tuple(
+                targets.riot_cdn_local
+            )
         # Filtrar IP-ish literales (v4 o v6 contiene ':' o solo dígitos/puntos).
         # Sencillo heur: si el primer char es dígito o contiene ':', skip.
         return tuple(h for h in candidate if not _looks_like_ip_literal(h))

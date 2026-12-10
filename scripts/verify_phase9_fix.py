@@ -65,7 +65,8 @@ def build_use_case_with_db(db_path: str):
         google_dns=settings.targets.google_dns,
         cloudflare=settings.targets.cloudflare,
         quad9=settings.targets.quad9,
-        riot_public=list(settings.targets.riot_public),
+        riot_international=list(settings.targets.riot_international),
+        riot_cdn_local=list(settings.targets.riot_cdn_local),
         game_process_names=set(settings.game_detection.process_names),
     )
     params = DiagnosticParams(
@@ -123,7 +124,7 @@ def main(db_path: str | None = None) -> bool:
             _probe("google", 13.3, 0.0, 0.5),
             _probe("cloudflare", 12.0, 0.0, 0.5),
             _probe("quad9", 12.6, 0.0, 0.5),
-            _probe("riot_public", 20.0, 0.0, 2.0),
+            _probe("riot_international", 20.0, 0.0, 2.0),
         ]
         run = type(
             "Run",
@@ -158,7 +159,8 @@ def main(db_path: str | None = None) -> bool:
         google_dns="8.8.8.8",
         cloudflare="1.1.1.1",
         quad9="9.9.9.9",
-        riot_public=["auth.riotgames.com", "lol.secure.dyn.riotcdn.net"],
+        riot_international=["auth.riotgames.com"],
+        riot_cdn_local=["lol.secure.dyn.riotcdn.net"],
         game_process_names={"League of Legends.exe"},
     )
     params = DiagnosticParams(
@@ -179,13 +181,15 @@ def main(db_path: str | None = None) -> bool:
         _probe("google", 18.8),  # ANÓMALO: baseline 13.3 + 2*0.5 = 14.3
         _probe("cloudflare", 12.0),  # OK
         _probe("quad9", 17.8),  # ANÓMALO: baseline 12.6 + 2*0.5 = 13.6
-        _probe("riot_public", 20.0),
+        _probe("riot_international", 20.0),
     ]
 
     def fake_ping(target_ip, target_name, provider, count, timeout_ms):
         for p in anomaly_probes:
             match_provider = p.provider == provider
-            match_riot = provider == "riot_public" and "riot_public" in p.provider
+            match_riot = (
+                provider == "riot_international" and "riot_international" in p.provider
+            )
             if match_provider or match_riot:
                 return p
         # fallback

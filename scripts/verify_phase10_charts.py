@@ -54,7 +54,7 @@ def _seed_db(conn: sqlite3.Connection, *, seed: int = 42) -> None:
         ("google", "8.8.8.8", 12.0),
         ("cloudflare", "1.1.1.1", 11.0),
         ("quad9", "9.9.9.9", 13.0),
-        ("riot_public", "auth.riotgames.com", 22.0),
+        ("riot_international", "auth.riotgames.com", 22.0),
     )
     for day in range(14):
         for sample_in_day in range(4):  # 00:00, 06:00, 12:00, 18:00
@@ -140,12 +140,12 @@ def main() -> int:
         (
             "1_latency_over_time",
             "latency_over_time",
-            {"providers": ["google", "cloudflare", "quad9", "riot_public"]},
+            {"providers": ["google", "cloudflare", "quad9", "riot_international"]},
         ),
         (
             "2_packet_loss_over_time",
             "packet_loss_over_time",
-            {"providers": ["google", "cloudflare", "quad9", "riot_public"]},
+            {"providers": ["google", "cloudflare", "quad9", "riot_international"]},
         ),
         (
             "3_cloudflare_vs_google",
@@ -155,12 +155,12 @@ def main() -> int:
         (
             "4_riot_latency_over_time",
             "riot_latency_over_time",
-            {"provider": "riot_public", "period_days": 30},
+            {"provider": "riot_international", "period_days": 30},
         ),
         (
             "5_best_hours_to_play",
             "best_hours_to_play",
-            {"provider": "riot_public", "period_days": 30},
+            {"provider": "riot_international", "period_days": 30},
         ),
     ]
 

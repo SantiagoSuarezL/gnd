@@ -159,23 +159,36 @@ class TestConfigTomlLoadingFromFile:
         assert settings.database.path == "C:/custom/path/history.db"
 
     def test_seccion_targets_con_lista_carga(self, tmp_path: Path) -> None:
-        """`[targets]` con lista (`riot_public = [...]`) carga — valida
-        que TOML arrays se mapean a `list[str]`.
+        """`[targets]` con listas R1 carga — valida que TOML arrays se
+        mapean a `list[str]` por grupo de provider.
         """
         config_path = tmp_path / "config.toml"
         config_path.write_text(
-            '[targets]\nriot_public = ["a.riotgames.com", "b.riotcdn.net"]\n',
+            "[targets]\n"
+            'riot_international = ["a.riotgames.com"]\n'
+            'riot_cdn_local = ["b.riotcdn.net"]\n'
+            'riot_international_ipv6 = ["2606:4700:4700::1111"]\n',
             encoding="utf-8",
         )
 
         settings = GndSettings.load(path=config_path)
 
-        assert settings.targets.riot_public == [
-            "a.riotgames.com",
-            "b.riotcdn.net",
-        ]
+        assert settings.targets.riot_international == ["a.riotgames.com"]
+        assert settings.targets.riot_cdn_local == ["b.riotcdn.net"]
+        assert settings.targets.riot_international_ipv6 == ["2606:4700:4700::1111"]
+        assert settings.targets.riot_cdn_local_ipv6 == []
         # Otros targets conservan defaults
         assert settings.targets.google_dns == "8.8.8.8"
+
+    def test_targets_defaults_separan_providers_riot(self) -> None:
+        """Defaults R1: internacional y CDN con sus hosts actuales."""
+        from gnd.config import Targets
+
+        targets = Targets()
+        assert targets.riot_international == ["auth.riotgames.com"]
+        assert targets.riot_cdn_local == ["lol.secure.dyn.riotcdn.net"]
+        assert targets.riot_international_ipv6 == []
+        assert targets.riot_cdn_local_ipv6 == []
 
 
 class TestConfigTomlEnvVarPrecedence:

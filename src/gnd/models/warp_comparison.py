@@ -78,8 +78,8 @@ class WarpComparisonResult:
     provider_deltas: dict[str, list[WarpComparisonDelta]] = field(default_factory=dict)
     """Deltas por provider: {provider: [WarpComparisonDelta, ...]}.
 
-    Incluye: 'local', 'google', 'cloudflare', 'quad9', 'riot_public',
-    'riot_game_server'.
+    Incluye: 'local', 'google', 'cloudflare', 'quad9',
+    'riot_international', 'riot_cdn_local', 'riot_game_server'.
     Solo providers presentes en AMBAS corridas.
     """
 

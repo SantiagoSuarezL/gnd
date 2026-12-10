@@ -55,6 +55,7 @@ class SqliteSeriesDataSource:
         db_factory: DatabaseConnectionFactory,
         *,
         now: datetime | None = None,
+        legacy_aliases: dict[str, tuple[str, tuple[str, ...]]] | None = None,
     ) -> None:
         """
         Args:
@@ -64,9 +65,23 @@ class SqliteSeriesDataSource:
                 con ``datetime.now().isoformat()``, el cutoff calculado con
                 ``now`` inyectado debe usar la misma zona horaria (UTC offset
                 None = naive local time, igual que isoformat() del save_run).
+            legacy_aliases: compatibilidad de lectura R1 — mapping
+                ``provider_nuevo -> (provider_legacy, hosts_del_grupo)``.
+                Al pedir series del provider nuevo se incluyen además
+                las filas legacy cuyo ``target_ip`` pertenece al grupo,
+                agrupadas bajo el provider nuevo. Lo aporta el wiring
+                (composition_root) desde config; este módulo no
+                hardcodea conocimiento de ningún juego.
         """
         self._factory = db_factory
         self._now = now
+        self._legacy_aliases: dict[str, tuple[str, tuple[str, ...]]] = {
+            provider: (
+                legacy_provider,
+                tuple(dict.fromkeys(h for h in hosts if h)),
+            )
+            for provider, (legacy_provider, hosts) in (legacy_aliases or {}).items()
+        }
 
     # ── Query helpers ──────────────────────────────────────────────
 
@@ -86,6 +101,57 @@ class SqliteSeriesDataSource:
         conn = self._factory.create_connection()
         cur = conn.execute(sql, params)
         return list(cur.fetchall())
+
+    def _single_provider_condition(
+        self, provider: str
+    ) -> tuple[str, tuple[object, ...]]:
+        """Condición SQL para un provider, con alias legacy R1 si aplica."""
+        alias = self._legacy_aliases.get(provider)
+        if alias is not None and alias[1]:
+            legacy_provider, hosts = alias
+            placeholders = ",".join("?" * len(hosts))
+            return (
+                f"(provider = ? OR (provider = ? "
+                f"AND target_ip IN ({placeholders})))",
+                (provider, legacy_provider, *hosts),
+            )
+        return "provider = ?", (provider,)
+
+    def _multi_provider_condition(
+        self, providers: list[str]
+    ) -> tuple[str, tuple[object, ...]]:
+        """Condición SQL para varios providers, con alias legacy R1.
+
+        Solo suma filas legacy para los providers nuevos efectivamente
+        pedidos; pedir el provider legacy explícito conserva sus filas
+        tal cual (fidelidad histórica).
+        """
+        placeholders = ",".join("?" * len(providers))
+        clauses = [f"provider IN ({placeholders})"]
+        params: list[object] = list(providers)
+        requested = set(providers)
+        for new_provider, (legacy_provider, hosts) in self._legacy_aliases.items():
+            if new_provider in requested and hosts:
+                host_placeholders = ",".join("?" * len(hosts))
+                clauses.append(f"(provider = ? AND target_ip IN ({host_placeholders}))")
+                params.extend([legacy_provider, *hosts])
+        return "(" + " OR ".join(clauses) + ")", tuple(params)
+
+    def _display_provider(
+        self,
+        row_provider: str,
+        target_ip: str | None,
+        requested: set[str],
+    ) -> str:
+        """Provider de grupo para el gráfico: remapea filas legacy R1."""
+        for new_provider, (legacy_provider, hosts) in self._legacy_aliases.items():
+            if (
+                new_provider in requested
+                and row_provider == legacy_provider
+                and target_ip in hosts
+            ):
+                return new_provider
+        return row_provider
 
     # ── SeriesDataSource Protocol ──────────────────────────────────
 
@@ -108,24 +174,27 @@ class SqliteSeriesDataSource:
                 y_label="Latencia avg (ms)",
             )
 
-        placeholders = ",".join("?" * len(providers))
+        condition, condition_params = self._multi_provider_condition(providers)
         cutoff = _cutoff(period_days, now=self._now)
         sql = f"""
-            SELECT provider, avg_ms, timestamp
+            SELECT provider, target_ip, avg_ms, timestamp
             FROM probe_results
             WHERE outcome = 'SUCCESS'
               AND avg_ms IS NOT NULL
-              AND provider IN ({placeholders})
+              AND {condition}
               AND timestamp >= ?
             ORDER BY timestamp ASC
         """
-        rows = self._fetch(sql, (*providers, cutoff))
+        rows = self._fetch(sql, (*condition_params, cutoff))
 
+        requested = set(providers)
         points = tuple(
             SeriesPoint(
                 x=_parse_ts(r["timestamp"]),
                 y=float(r["avg_ms"]),
-                group=str(r["provider"]),
+                group=self._display_provider(
+                    str(r["provider"]), r["target_ip"], requested
+                ),
             )
             for r in rows
         )
@@ -152,23 +221,26 @@ class SqliteSeriesDataSource:
                 y_label="Packet loss (%)",
             )
 
-        placeholders = ",".join("?" * len(providers))
+        condition, condition_params = self._multi_provider_condition(providers)
         cutoff = _cutoff(period_days, now=self._now)
         sql = f"""
-            SELECT provider, packet_loss_pct, timestamp
+            SELECT provider, target_ip, packet_loss_pct, timestamp
             FROM probe_results
             WHERE packet_loss_pct IS NOT NULL
-              AND provider IN ({placeholders})
+              AND {condition}
               AND timestamp >= ?
             ORDER BY timestamp ASC
         """
-        rows = self._fetch(sql, (*providers, cutoff))
+        rows = self._fetch(sql, (*condition_params, cutoff))
 
+        requested = set(providers)
         points = tuple(
             SeriesPoint(
                 x=_parse_ts(r["timestamp"]),
                 y=float(r["packet_loss_pct"]),
-                group=str(r["provider"]),
+                group=self._display_provider(
+                    str(r["provider"]), r["target_ip"], requested
+                ),
             )
             for r in rows
         )
@@ -217,16 +289,18 @@ class SqliteSeriesDataSource:
     def riot_latency_over_time(
         self,
         *,
-        provider: str = "riot_public",
+        provider: str = "riot_international",
         period_days: int = 30,
     ) -> ChartDataSet:
-        """Serie histórica de latencia Riot (default: riot_public).
+        """Serie histórica de latencia Riot (default: riot_international).
 
-        PRD §3 Riot 3-capas: ``riot_public`` (proxy de infraestructura
-        Riot) o ``riot_game_server`` (IP real del server activo) — el
-        caller elige. Default ``riot_public`` porque ``riot_game_server``
-        está sujeto a partidas activas y suele tener samples escasos
-        (instrinsic limitation v1, ver tech_stack.md #11).
+        PRD §3 Riot 3-capas: ``riot_international`` (proxy de
+        infraestructura Riot) o ``riot_game_server`` (IP real del server
+        activo) — el caller elige. Default ``riot_international`` porque
+        ``riot_game_server`` está sujeto a partidas activas y suele
+        tener samples escasos (instrinsic limitation v1, ver
+        tech_stack.md #11). Con alias legacy configurado, las filas
+        históricas del provider previo se incluyen en lectura (R1).
         """
         if not provider:
             return ChartDataSet.empty(
@@ -234,17 +308,18 @@ class SqliteSeriesDataSource:
                 y_label="Latencia avg (ms)",
             )
 
+        condition, condition_params = self._single_provider_condition(provider)
         cutoff = _cutoff(period_days, now=self._now)
-        sql = """
+        sql = f"""
             SELECT avg_ms, timestamp
             FROM probe_results
             WHERE outcome = 'SUCCESS'
               AND avg_ms IS NOT NULL
-              AND provider = ?
+              AND {condition}
               AND timestamp >= ?
             ORDER BY timestamp ASC
         """
-        rows = self._fetch(sql, (provider, cutoff))
+        rows = self._fetch(sql, (*condition_params, cutoff))
 
         points = tuple(
             SeriesPoint(
@@ -263,7 +338,7 @@ class SqliteSeriesDataSource:
     def best_hours_to_play(
         self,
         *,
-        provider: str = "riot_public",
+        provider: str = "riot_international",
         period_days: int = 30,
         min_samples: int = 3,
     ) -> ChartDataSet:
@@ -292,21 +367,22 @@ class SqliteSeriesDataSource:
                 x_label="Hora del día",
             )
 
+        condition, condition_params = self._single_provider_condition(provider)
         cutoff = _cutoff(period_days, now=self._now)
-        sql = """
+        sql = f"""
             SELECT strftime('%H', timestamp) AS hour,
                    AVG(avg_ms) AS avg_latency,
                    COUNT(*) AS n_samples
             FROM probe_results
             WHERE outcome = 'SUCCESS'
               AND avg_ms IS NOT NULL
-              AND provider = ?
+              AND {condition}
               AND timestamp >= ?
             GROUP BY strftime('%H', timestamp)
             HAVING COUNT(*) >= ?
             ORDER BY hour ASC
         """
-        rows = self._fetch(sql, (provider, cutoff, min_samples))
+        rows = self._fetch(sql, (*condition_params, cutoff, min_samples))
 
         points = tuple(
             SeriesPoint(

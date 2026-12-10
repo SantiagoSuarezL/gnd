@@ -45,14 +45,16 @@ def main() -> None:
         probe("google", 18.8),  # baseline 13.3 -> anomalia
         probe("cloudflare", 12.0),  # OK (coincide con baseline)
         probe("quad9", 17.8),  # baseline 12.6 -> anomalia
-        probe("riot_public", 20.0),  # OK (coincide con baseline)
+        probe("riot_international", 20.0),  # OK (coincide con baseline)
     ]
     baselines = {
         "local": HistoricalBaseline("local", 30, 5.0, 1.0, 30),
         "google": HistoricalBaseline("google", 30, 13.3, 0.5, 30),
         "cloudflare": HistoricalBaseline("cloudflare", 30, 12.0, 1.0, 30),
         "quad9": HistoricalBaseline("quad9", 30, 12.6, 0.5, 30),
-        "riot_public": HistoricalBaseline("riot_public", 30, 20.0, 2.0, 30),
+        "riot_international": HistoricalBaseline(
+            "riot_international", 30, 20.0, 2.0, 30
+        ),
     }
 
     rec = evaluate_recommendation(probes, active_game_server=False, baselines=baselines)

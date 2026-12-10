@@ -2,7 +2,8 @@
 
 TECHNICAL_SPEC.md §4.1: la comparación usa avg + k*stddev (no promedio
 simple) para evitar falsos positivos por fluctuación normal de red.
-Regla clave (§3): jamás mezclar providers — riot_public != riot_game_server.
+Regla clave (§3): jamás mezclar providers — riot_international !=
+riot_cdn_local != riot_game_server.
 """
 
 from dataclasses import dataclass

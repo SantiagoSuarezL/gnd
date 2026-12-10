@@ -262,8 +262,8 @@ def test_multiple_save_are_idempotent() -> None:
     assert rows["cnt"] == 1
 
 
-def test_separation_riot_public_vs_riot_game_server_via_sql() -> None:
-    """TECHNICAL_SPEC.md §3: riot_public y riot_game_server como providers
+def test_separation_riot_international_vs_riot_game_server_via_sql() -> None:
+    """TECHNICAL_SPEC.md §3: riot_international y riot_game_server como providers
     DISTINTOS en probe_results.
 
     Verificado via SQL directo (no a traves del repositorio, que no
@@ -273,7 +273,7 @@ def test_separation_riot_public_vs_riot_game_server_via_sql() -> None:
 
     run_public = _make_run(
         "run-public",
-        [_make_probe("riot_public", "104.16.119.50", avg_ms=20.0)],
+        [_make_probe("riot_international", "104.16.119.50", avg_ms=20.0)],
     )
     run_game = _make_run(
         "run-game",
@@ -283,9 +283,9 @@ def test_separation_riot_public_vs_riot_game_server_via_sql() -> None:
     repo.save_run(run_public)
     repo.save_run(run_game)
 
-    # Query directa: riot_public SOLO contiene el run-public
+    # Query directa: riot_international SOLO contiene el run-public
     public_rows = repo._conn.execute(
-        "SELECT run_id, provider, avg_ms FROM probe_results WHERE provider = 'riot_public'"
+        "SELECT run_id, provider, avg_ms FROM probe_results WHERE provider = 'riot_international'"
     ).fetchall()
     assert len(public_rows) == 1
     assert public_rows[0]["run_id"] == "run-public"
@@ -306,7 +306,7 @@ def test_separation_riot_public_vs_riot_game_server_via_sql() -> None:
             "SELECT DISTINCT provider FROM probe_results"
         ).fetchall()
     ]
-    assert "riot_public" in all_providers
+    assert "riot_international" in all_providers
     assert "riot_game_server" in all_providers
     assert len(all_providers) == 2  # solo estos dos, no mezclados con google
 
@@ -352,7 +352,7 @@ def test_complete_run_persists_all_tables() -> None:
     probes = [
         _make_probe("google", "8.8.8.8"),
         _make_probe("cloudflare", "1.1.1.1", avg_ms=12.0),
-        _make_probe("riot_public", "104.16.119.50", avg_ms=35.0),
+        _make_probe("riot_international", "104.16.119.50", avg_ms=35.0),
         _make_probe("riot_game_server", "185.40.64.1", avg_ms=55.0),
     ]
     run = _make_run("complete-run", probes, ags=ags)
@@ -392,4 +392,9 @@ def test_complete_run_persists_all_tables() -> None:
             "SELECT DISTINCT provider FROM probe_results WHERE run_id = 'complete-run'"
         ).fetchall()
     ]
-    assert set(providers) == {"google", "cloudflare", "riot_public", "riot_game_server"}
+    assert set(providers) == {
+        "google",
+        "cloudflare",
+        "riot_international",
+        "riot_game_server",
+    }

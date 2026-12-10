@@ -6,7 +6,8 @@ dueño de declarar, para cada endpoint público:
   - ``host``: IP literal o hostname (ej. ``auth.riotgames.com``) —
     ``RealPingRunner`` resuelve DNS inline si es hostname.
   - ``provider``: clave estable que se persiste en la BD y usa la capa
-    ``analysis/`` como key de baseline. Ej. ``"riot_public"`` para LoL.
+    ``analysis/`` como key de baseline. Ej. ``"riot_international"``
+    y ``"riot_cdn_local"`` para LoL (R1).
     Cada juego declara su propio provider de infra pública — así la
     extensibilidad no toca ``analysis/`` (DoD Fase 13).
   - ``family``: ``"ipv4"`` | ``"ipv6"`` — propagado a ``PingRunner``/
@@ -27,10 +28,10 @@ class GameEndpoint:
 
     Ej.::
 
-        GameEndpoint(host="auth.riotgames.com", provider="riot_public",
-                     family="ipv4")
-        GameEndpoint(host="2606:4700:4700::1111", provider="riot_public",
-                     family="ipv6")
+        GameEndpoint(host="auth.riotgames.com",
+                     provider="riot_international", family="ipv4")
+        GameEndpoint(host="2606:4700:4700::1111",
+                     provider="riot_cdn_local", family="ipv6")
     """
 
     host: str

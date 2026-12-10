@@ -59,13 +59,13 @@ def _chart_specs() -> list[tuple[str, str, str, dict[str, Any]]]:
             "latency_over_time",
             "1. Latencia a lo largo del tiempo",
             "latency_over_time",
-            {"providers": ["google", "cloudflare", "quad9", "riot_public"]},
+            {"providers": ["google", "cloudflare", "quad9", "riot_international"]},
         ),
         (
             "packet_loss_over_time",
             "2. Pérdida de paquetes histórica",
             "packet_loss_over_time",
-            {"providers": ["google", "cloudflare", "quad9", "riot_public"]},
+            {"providers": ["google", "cloudflare", "quad9", "riot_international"]},
         ),
         (
             "cloudflare_vs_google",
@@ -77,13 +77,13 @@ def _chart_specs() -> list[tuple[str, str, str, dict[str, Any]]]:
             "riot_latency_over_time",
             "4. Latencia Riot histórica",
             "riot_latency_over_time",
-            {"provider": "riot_public", "period_days": 30},
+            {"provider": "riot_international", "period_days": 30},
         ),
         (
             "best_hours_to_play",
             "5. Mejores horas para jugar",
             "best_hours_to_play",
-            {"provider": "riot_public", "period_days": 30},
+            {"provider": "riot_international", "period_days": 30},
         ),
     ]
 

@@ -7,7 +7,7 @@ tocar ``analysis/``, ``recommendations/``, ni ``database/``.
 Cobertura:
   1. ``ValorantModule`` cumple ``GameDiagnosticsModule`` (Protocol).
   2. ``public_endpoints()`` usa provider ``"valorant_public"`` (distinto
-     de ``"riot_public"`` — separa el baseline de Valorant del de LoL).
+     de los providers Riot de LoL — separa el baseline de Valorant).
   3. ``process_names()`` devuelve ``{"VALORANT-Win64-Shipping.exe"}``.
   4. ``detect_active_server()`` delega al ``ConnectionInspector`` con
      los process_names de Valorant.
@@ -111,7 +111,7 @@ def _targets() -> DiagnosticTargets:
         google_dns="8.8.8.8",
         cloudflare="1.1.1.1",
         quad9="9.9.9.9",
-        riot_public=["auth.riotgames.com"],  # ignorado cuando hay game_module
+        riot_international=["auth.riotgames.com"],  # ignorado cuando hay game_module
         game_process_names={"League of Legends.exe"},  # ignorado también
     )
 
@@ -145,7 +145,7 @@ class TestValorantModuleProtocol:
         eps = module.public_endpoints()
         assert len(eps) > 0
         assert all(isinstance(ep, GameEndpoint) for ep in eps)
-        # Provider de Valorant es distinto de "riot_public" — separa baseline.
+        # Provider de Valorant es distinto de los de LoL — separa baseline.
         assert all(ep.provider == "valorant_public" for ep in eps)
         assert all(ep.family == "ipv4" for ep in eps)
 
@@ -187,7 +187,7 @@ class TestDoDValorantNoTocaAnalysisDatabaseRecommendations:
 
     Verificamos end-to-end: ``RunFullDiagnostics`` con ``ValorantModule``
     produce un ``DiagnosticRun`` con probes ``"valorant_public"`` y
-    ``"valorant_game_server"`` (no ``"riot_public"`` ni ``"riot_game_server"``),
+    ``"valorant_game_server"`` (no los providers de LoL),
     y las capas ``analysis/``, ``recommendations/``, ``database/`` no
     referencian símbolos valorant-* (no fueron modificadas para soportar
     Valorant — el Protocol abstrae el provider como string opaco).
@@ -209,7 +209,8 @@ class TestDoDValorantNoTocaAnalysisDatabaseRecommendations:
         assert "valorant_public" in providers
         assert "valorant_game_server" in providers
         # No hay fuga de los providers hardcodeados de LoL:
-        assert "riot_public" not in providers
+        assert "riot_international" not in providers
+        assert "riot_cdn_local" not in providers
         assert "riot_game_server" not in providers
 
     def test_run_con_valorant_detect_none_no_agrega_probe_game_server(self) -> None:
@@ -240,7 +241,8 @@ class TestDoDValorantNoTocaAnalysisDatabaseRecommendations:
         run = uc.execute(_targets(), _params())
         traceroute_providers = {tr.target_provider for tr in run.traceroutes}
         assert "valorant_public" in traceroute_providers
-        assert "riot_public" not in traceroute_providers
+        assert "riot_international" not in traceroute_providers
+        assert "riot_cdn_local" not in traceroute_providers
 
     def test_analysis_no_referencia_simbolos_valorant(self) -> None:
         """DoD: ``analysis/`` no fue modificado para soportar Valorant.
