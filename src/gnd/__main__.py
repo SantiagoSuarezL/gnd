@@ -46,6 +46,7 @@ def main() -> None:
     from gnd.composition_root import (
         build_live_match_monitor,
         build_notifier,
+        build_pre_match_correlation,
         build_report_pipeline,
         build_run_full_diagnostics,
         build_series_source,
@@ -97,6 +98,9 @@ def main() -> None:
     # settings.lcu.enabled=False o el juego no es LoL, devuelve None y la
     # UI deshabilita el toggle (backwards-compat).
     live_match_monitor = build_live_match_monitor()
+    # R2: correlación pre-partida vs partida real (report-only). Stateless
+    # y barato — se construye siempre; la pestaña lo invoca on-demand.
+    pre_match_correlation = build_pre_match_correlation()
     window = MainWindow(
         use_case=use_case,
         targets=targets,
@@ -112,6 +116,7 @@ def main() -> None:
         speed_test_comparison=speed_test_comparison,
         speed_test_settings=settings.speed_test,
         live_match_monitor=live_match_monitor,
+        pre_match_correlation=pre_match_correlation,
     )
     window.run()
 

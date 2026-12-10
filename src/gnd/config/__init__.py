@@ -131,6 +131,13 @@ class LiveMatch(BaseModel):
       (instalación default + proceso del juego).
     - `game_log_stale_seconds`: antigüedad máxima del último flush del log
       para considerarlo muestra válida (el juego escribe cada ~10 s).
+
+    R2 (correlación pre-partida vs partida real, report-only):
+    - `pre_match_correlation_window_minutes`: ventana previa al inicio de
+      cada partida en la que se busca el último diagnóstico terminado
+      (default 15).
+    - `pre_match_correlation_sessions_limit`: sesiones en vivo recientes
+      a cruzar en cada reporte (default 50, el tope de ``list_recent``).
     """
 
     enabled: bool = False
@@ -149,6 +156,8 @@ class LiveMatch(BaseModel):
     use_game_log_latency: bool = True
     game_log_root: str | None = None
     game_log_stale_seconds: float = 15.0
+    pre_match_correlation_window_minutes: float = 15.0
+    pre_match_correlation_sessions_limit: int = 50
 
 
 class Lcu(BaseModel):

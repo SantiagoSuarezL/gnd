@@ -878,14 +878,44 @@ quedar invisible para la Regla 5. Además, export/reportes muestran
   falsos positivos genuinos (Protocolo 35); código muerto real se borra.
 - Suite verde; `ruff`, `black --check` y `vulture` (repo completo) limpios.
 
-### R2 — Correlación histórica pre-partida vs partida real (report-only)
+### R2 — Correlación histórica pre-partida vs partida real (report-only) — IMPLEMENTADO
 
-Cruzar cada `LiveMatchSession` con el último `DiagnosticRun` terminado en los
-15 min previos (ventana configurable; usar `RunHistoryReader` +
-`LiveMatchSessionRepository` existentes, sin cambio de schema). Reporte de
-cobertura y correlaciones simples (score/veredicto, salto internacional, hop
-de traceroute, franja horaria vs spikes/`latency_max_ms` live). **Sin veredicto
-ni predicción nueva** hasta validar con datos; alimenta la Fase 16.
+**Problema:** el diagnóstico pre-partida y la partida en vivo miden cosas
+distintas y nunca se cruzaban: sin ese cruce, cualquier predicción
+pre-partida (Fase 16) sería conjetura.
+
+**Alcance implementado (2026-12-09):**
+
+1. **Pareo**: cada `LiveMatchSession` (hasta
+   `config.live_match.pre_match_correlation_sessions_limit`, default 50) se
+   cruza con el último `DiagnosticRun` **terminado** (`finished_at`) en la
+   ventana previa a `session.started_at` —
+   `config.live_match.pre_match_correlation_window_minutes` (default 15). Un
+   run que termina después del inicio de la partida no cuenta. Lectura con
+   los puertos existentes (`RunHistoryReader.get_runs_in_period` +
+   `LiveMatchSessionRepository.list_recent`), **sin cambio de schema**; el
+   reader filtra por `started_at`, así que la lectura lleva 1 h de margen
+   previo y el cálculo filtra exacto por `finished_at`.
+2. **Reporte** (`models/pre_match_correlation.py` +
+   `application/pre_match_correlation.py`, función pura
+   `correlate_pre_match` + `PreMatchCorrelationUseCase`): cobertura
+   (pareadas/total), tabla de pares (score/veredicto, probe
+   `riot_international`, hop culpable del traceroute internacional, franja
+   horaria de inicio vs spikes/`latency_max_ms`/`latency_avg_ms` live),
+   correlaciones de Pearson descriptivas (score e internacional vs
+   `latency_max`/spikes; solo con n ≥ 3 y varianza) y agregados por veredicto,
+   por franja horaria y por presencia de hop culpable.
+3. **Internacional**: probe `riot_international` post-R1 (IPv4 preferido;
+   el último ante duplicados, como el motor). Runs legacy `riot_public`
+   figuran con internacional `None` (no se puede separar de la CDN). Probe
+   no-SUCCESS = `None`, excluido de correlaciones (nunca 0).
+4. **Superficie**: pestaña UI "Correlación" on-demand (worker + `root.after`,
+   patrón Fase 16.1). **Sin veredicto ni predicción nueva, sin score**: el
+   reporte describe; recién con datos se evalúa Fase 16.
+
+**Verificación:** tests nuevos del cálculo, el use case (fakes) y el
+formatter/wiring (25); suite unitaria completa verde; ruff/black/vulture
+limpios. Sin tests de integración nuevos (R2 no toca la capa de red).
 
 ### R3 — Baseline por franja horaria (primero report-only)
 

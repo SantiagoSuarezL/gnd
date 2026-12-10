@@ -27,6 +27,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from gnd.application.live_assessment import LiveAssessmentSnapshot
 from gnd.application.live_match_monitor import LiveMatchMonitor, LiveMatchStatus
+from gnd.application.pre_match_correlation import PreMatchCorrelationUseCase
 from gnd.application.run_full_diagnostics import (
     DiagnosticParams,
     DiagnosticTargets,
@@ -45,6 +46,7 @@ from gnd.domain.ports.speed_test_controller import SpeedTestController
 from gnd.domain.ports.warp_controller import WarpController
 from gnd.export import render_run_to_markdown
 from gnd.models.diagnostic_run import DiagnosticRun
+from gnd.models.pre_match_correlation import PreMatchCorrelationReport
 from gnd.models.speed_test import SpeedTestComparisonResult
 from gnd.models.warp_comparison import WarpComparisonResult
 from gnd.notifications.run_formatter import build_run_notification
@@ -52,6 +54,7 @@ from gnd.reports.scheduler import ReportsScheduler
 from gnd.ui.charts_section import ChartsSection
 from gnd.ui.controller import DiagnosticsController
 from gnd.ui.live_result_section import LiveResultSection, format_duration
+from gnd.ui.pre_match_correlation_section import PreMatchCorrelationSection
 from gnd.ui.sections import (
     CurrentStatusSection,
     HistoricalComparisonSection,
@@ -259,6 +262,7 @@ class MainWindow:
         speed_test_comparison: SpeedTestComparisonUseCase | None = None,
         speed_test_settings: SpeedTestSettings | None = None,
         live_match_monitor: LiveMatchMonitor | None = None,
+        pre_match_correlation: PreMatchCorrelationUseCase | None = None,
     ) -> None:
         self._use_case = use_case
         self._targets = targets
@@ -307,6 +311,11 @@ class MainWindow:
         self._live_match_monitor = live_match_monitor
         # Fase 16.1: assessment de 120 s bajo demanda (botón en la barra live).
         self._assessment_in_flight = False
+        # R2: correlación histórica on-demand desde la pestaña Correlación.
+        # None = feature desactivada (tests/backwards-compat): la pestaña
+        # existe pero su botón queda deshabilitado.
+        self._pre_match_correlation = pre_match_correlation
+        self._correlation_in_flight = False
         self._controller = DiagnosticsController(
             use_case=use_case,
             targets=targets,
@@ -464,6 +473,12 @@ class MainWindow:
         self._notebook.add(self._sec_current, text="Current Status")
         self._sec_live = LiveResultSection(self._notebook)
         self._notebook.add(self._sec_live, text="Partida")
+        self._sec_correlation = PreMatchCorrelationSection(
+            self._notebook, on_refresh=self._on_click_correlation
+        )
+        if self._pre_match_correlation is None:
+            self._sec_correlation.set_refresh_enabled(False)
+        self._notebook.add(self._sec_correlation, text="Correlación")
         self._sec_tests = NetworkTestsSection(self._notebook)
         self._notebook.add(self._sec_tests, text="Network Tests")
         self._sec_route = RouteAnalysisSection(self._notebook)
@@ -485,6 +500,7 @@ class MainWindow:
         for sec in (
             self._sec_current,
             self._sec_live,
+            self._sec_correlation,
             self._sec_tests,
             self._sec_route,
             self._sec_hist,
@@ -621,6 +637,49 @@ class MainWindow:
         self._notebook.select(self._sec_live)
         if self._live_match_monitor is not None:
             self._assess_button.configure(state="normal")
+
+    # --- R2: correlación histórica pre-partida vs partida real ---
+
+    def _on_click_correlation(self) -> None:
+        use_case = self._pre_match_correlation
+        if use_case is None or self._correlation_in_flight:
+            return
+        self._correlation_in_flight = True
+        self._sec_correlation.set_refresh_enabled(False)
+        self._sec_correlation.show_loading()
+        threading.Thread(
+            target=self._run_correlation,
+            name="gnd-pre-match-correlation",
+            daemon=True,
+        ).start()
+
+    def _run_correlation(self) -> None:
+        """Worker: la lectura histórica + el cálculo van fuera del main loop."""
+        use_case = self._pre_match_correlation
+        if use_case is None:  # pragma: no cover - guard en _on_click_correlation
+            return
+        try:
+            report = use_case.execute()
+        except Exception as exc:  # noqa: BLE001 — EP §1.2
+            logger.exception("Falla calculando la correlación R2")
+            msg = str(exc)
+            self._root.after(0, lambda: self._apply_correlation_error(msg))
+            return
+        self._root.after(0, lambda: self._apply_correlation(report))
+
+    def _apply_correlation(self, report: PreMatchCorrelationReport) -> None:
+        self._correlation_in_flight = False
+        self._sec_correlation.update_state({"pre_match_correlation": report})
+        self._sec_correlation.set_refresh_enabled(
+            self._pre_match_correlation is not None
+        )
+
+    def _apply_correlation_error(self, msg: str) -> None:
+        self._correlation_in_flight = False
+        self._sec_correlation.show_error(msg)
+        self._sec_correlation.set_refresh_enabled(
+            self._pre_match_correlation is not None
+        )
 
     @staticmethod
     def _format_live_assessment(snapshot: LiveAssessmentSnapshot) -> str:

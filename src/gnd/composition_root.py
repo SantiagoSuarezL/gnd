@@ -20,6 +20,10 @@ from gnd.application.live_match_monitor import (
     LiveMatchConfig,
     LiveMatchMonitor,
 )
+from gnd.application.pre_match_correlation import (
+    PreMatchCorrelationConfig,
+    PreMatchCorrelationUseCase,
+)
 from gnd.application.run_full_diagnostics import (
     DiagnosticParams,
     DiagnosticTargets,
@@ -133,6 +137,30 @@ def build_live_match_session_repository() -> LiveMatchSessionRepository:
     db_path = _resolve_db_path(settings.database.path)
     db_factory = SqliteConnectionFactory(db_path)
     return SqliteLiveMatchSessionRepository(db_factory)
+
+
+def build_pre_match_correlation() -> PreMatchCorrelationUseCase:
+    """Construye el caso de uso de correlación histórica R2 (report-only).
+
+    Reusa la misma DB que el resto (factory nueva: los adapters son
+    stateless y piden su conexión por llamada — Regla 9.1). La ventana de
+    pareo y el tope de sesiones vienen de ``settings.live_match``.
+    """
+    settings = get_settings()
+    db_path = _resolve_db_path(settings.database.path)
+    db_factory = SqliteConnectionFactory(db_path)
+    return PreMatchCorrelationUseCase(
+        run_history_reader=SqliteRunHistoryReader(db_factory),
+        live_session_repository=SqliteLiveMatchSessionRepository(db_factory),
+        config=PreMatchCorrelationConfig(
+            window_minutes=float(
+                settings.live_match.pre_match_correlation_window_minutes
+            ),
+            sessions_limit=int(
+                settings.live_match.pre_match_correlation_sessions_limit
+            ),
+        ),
+    )
 
 
 def build_live_match_monitor() -> LiveMatchMonitor | None:
