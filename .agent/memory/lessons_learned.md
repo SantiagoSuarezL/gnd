@@ -7,7 +7,7 @@
 > en detalle completo. Si al cerrar una fase nueva quedan reglas de 3+ fases
 > atrás, las más viejas pasan verbatim a `lessons_learned_archive.md` y se
 > reemplazan por una línea en el índice de archivadas abajo.
-> Hoy: detalle activo = Fase 12b.4 (12b.4.1, 12b.4.2 flake, 12b.4.3 WARP restore, 12b.4.4, 12b.4.5) + Fase 12b.5 (12b.5.1) + Fase 13 (13.1) + Fase 14.0a (14.0a.1 DNS regional) + R1 (R1.1 alias legacy genérico, R1.2 selección por provider/familia) + R2 (R2.1 pareo por finished_at con margen de lectura, R2.2 Pearson con guardas n≥3) + R3 (R3.1 ventana por franja `[start, end)` con mínimos y fallback explícito) + R4 (R4.1 percentiles de cola: plumbing individual sin romper igualdad/persistencia + baseline solo desde agregados burst).
+> Hoy: detalle activo = Fase 12b.4 (12b.4.1, 12b.4.2 flake, 12b.4.3 WARP restore, 12b.4.4, 12b.4.5) + Fase 12b.5 (12b.5.1) + Fase 13 (13.1) + Fase 14.0a (14.0a.1 DNS regional) + R1 (R1.1 alias legacy genérico, R1.2 selección por provider/familia) + R2 (R2.1 pareo por finished_at con margen de lectura, R2.2 Pearson con guardas n≥3) + R3 (R3.1 ventana por franja `[start, end)` con mínimos y fallback explícito) + R4 (R4.1 percentiles de cola: plumbing individual sin romper igualdad/persistencia + baseline solo desde agregados burst) + R5 (R5.1 ventana de carga completa: muestrear hasta el fin real del proceso, no una ventana fija).
 
 ## Índice de reglas archivadas (Fases 1-9, 12b.1-12b.2, 12b.3)
 
@@ -572,4 +572,14 @@ Ausente ≠ señal también al segmentar (extiende R2.2).*
 - El burst **reemplaza el count del único probe efectivo** del target en vez de agregar un probe extra: un segundo probe del mismo provider rompería la selección del motor (último por provider, R1.2) y el doble conteo en baselines.
 
 **Regla de Oro:** *Cuando una métrica nueva necesita datos individuales que el modelo solo guarda agregados, plomá la lista como campo opcional `compare=False` validado contra los agregados declarados — la igualdad histórica y la persistencia no se tocan, y "sin lista" degrada a ausente explícito, no a número inventado. El baseline de esa métrica se construye solo desde filas comparables a la medición nueva (mismo tipo de corrida, filtradas por sus propios agregados persistidos) y se etiqueta por lo que es (referencia de máximos, no p95 histórico). Percentil contra baseline de promedio está prohibido: cada estadístico contra su propia distribución, con n visible y mínimos que degradan a `--`.*
+
+---
+
+## Regla de Oro R5.1 [La fase bajo carga debe cubrir la carga completa: muestrear hasta el fin real del proceso, no una ventana fija]
+
+**Problema (R5, validación in-vivo 2026-12-09):** el primer diseño de la fase "bajo carga" era un batch fijo de 10 muestras (~10 s con el ping nativo de Windows). Pero la carga (ookla) dura ~30 s: primero descarga, después subida. La 1ª corrida del usuario midió "bajo carga" solo durante el arranque de la descarga (intl +4.3 ms avg — parecía BAJO) y la "recuperación" salió avg=235 ms porque la subida y su cola drenando ocurrieron **después** de la ventana medida pero **antes** de la recuperación. La ventana corta no solo perdió señal: contaminó la fase siguiente y la hizo parecer lo contrario de lo que era.
+
+**Decisión:** la fase bajo carga muestrea en batches cortos (samples//2) en loop mientras el handle de carga siga activo, y mergea todos los batches en una sola fase (`merge_phase_probes`: RTTs concatenados con recálculo exacto o ponderado por muestras). `finish()` (join) sigue separando carga de recuperación. La única contaminación residual posible es el último batch iniciado antes del fin (≤1 batch de cola drenando), y se avisa en la explicación. 2ª corrida: n=35 bajo carga, recuperación saneada (80.1 ms) — la anomalía desapareció y apareció la señal real (ALTO, +130 ms aguas arriba).
+
+**Regla de Oro:** *Toda medición por fases sobre un proceso externo de duración variable (carga, túnel, transferencia) debe muestrear su fase central hasta el **fin real** del proceso — poll de estado con join, nunca una ventana fija derivada de la duración típica. Una ventana asumida que queda corta no degrada en silencio: traslada la cola del proceso a la fase siguiente y la falsea (una "recuperación" que en realidad es cola drenando). Muestrear en batches cortos hasta el fin y mergear preservando las muestras individuales mantiene la fase comparable aunque el proceso dure el doble o la mitad de lo previsto. Extiende la Regla 12b.4.4 (los subprocess async se confirman por poll, no por sleep fijo) de la confirmación de estado a la ventana de medición misma.*
 

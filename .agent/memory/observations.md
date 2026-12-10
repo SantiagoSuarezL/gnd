@@ -87,3 +87,29 @@ frecuentemente (hoy es ocasional).
 funciona bien — riot_public 82.2ms→63.2ms (-23.1%) coincide con su
 experiencia real reportada de 90ms→65-70ms. La mejora existe; el
 problema es solo de ponderación agregada bajo VPN.
+
+### Bufferbloat aguas arriba confirmado in-vivo (R5, 2026-12-09)
+
+**Contexto:** 2ª corrida de la medición de bufferbloat de R5 con la app
+real (carga ookla lograda 489.3 Mbps bajada / 57.6 Mbps subida):
+gateway `local` plano en 1.0 ms en reposo, carga y recuperación
+(delta 0.0), mientras `riot_international` pasó de 83.4 ms (reposo) a
+avg=213.6 / p95=628 / max=695 bajo carga (delta +130.2 avg, +496.0
+p95, n=35/35) y volvió a 80.1 ms al cortar la carga.
+
+**Lectura:** la cola que se llena bajo saturación no está en la LAN
+(el ping al router ni se entera: o el router encola poco/hace AQM, o
+el cuello está después de él). Está aguas arriba — buffer del
+modem/CMTS del ISP en ambos sentidos. Es el perfil clásico de
+bufferbloat por buffers sobredimensionados del equipo del ISP, no un
+bug de GND (la medición quedó validada tras corregir la ventana en la
+1ª corrida, Regla R5.1).
+
+**Relevancia / posibles acciones (fuera de GND):** desde la LAN solo
+se puede mitigar con shaping+AQM (SQM) en el router limitando a un
+porcentaje del enlace — eso mueve la cola del modem al router, donde
+sí se puede gobernar — si el equipo del usuario lo soporta. En GND no
+hay acción de código pendiente: el grado ALTO es informativo y sigue
+siendo provisorio (umbrales 10/30 ms sin calibrar contra datos
+propios acumulados). Si tras un cambio de shaping del usuario el
+delta desaparece en nuevas corridas, registrar la fecha acá.
