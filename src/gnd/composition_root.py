@@ -501,6 +501,9 @@ def build_run_full_diagnostics() -> (
             settings.thresholds.baseline_time_slot_min_samples
         ),
         baseline_time_slot_min_days=settings.thresholds.baseline_time_slot_min_days,
+        # R4: burst probe opt-in contra el internacional (report-only).
+        burst_enabled=settings.probes.burst_enabled,
+        burst_count=settings.probes.burst_count,
         # Fase 12a.2: metrica DNS opt-in. Si dns.enabled=False en config,
         # la etapa se salta (sin overhead). Hosts vacios -> el use case
         # cae a la union de grupos Riot de targets como default sensato.

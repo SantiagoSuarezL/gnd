@@ -21,6 +21,7 @@ from datetime import datetime
 from tkinter import ttk
 from typing import Any
 
+from gnd.models.burst_latency import BurstLatencyStats, BurstPercentileBaseline
 from gnd.models.historical_baseline import TimeSlotBaseline
 from gnd.models.probe_result import ProbeOutcomeKind, ProbeResult
 from gnd.models.recommendation import Recommendation, format_responsible_component
@@ -330,6 +331,47 @@ def _format_time_slot_baselines(
     return lines
 
 
+def _format_burst_stats(
+    stats: BurstLatencyStats | None,
+    baseline: BurstPercentileBaseline | None,
+) -> list[str]:
+    """Lineas R4: burst de la corrida actual vs baseline de percentiles.
+
+    Report-only (no afecta score/motor). Sin stats devuelve ``[]``
+    (la sección queda como antes de R4). El baseline histórico es el
+    p95 de `max_ms` por corrida burst previa: referencia del máximo
+    actual, no del p95 actual — la DB no persiste RTTs individuales.
+    """
+    if stats is None:
+        return []
+    p95 = f"{stats.p95_ms:.1f}ms" if stats.p95_ms is not None else "--"
+    mx = f"{stats.max_ms:.1f}ms" if stats.max_ms is not None else "--"
+    avg = f"{stats.avg_ms:.1f}ms" if stats.avg_ms is not None else "--"
+    lines = [
+        "",
+        " Burst internacional (report-only, no afecta score/motor):",
+        f"  p95={p95}  max={mx}  avg={avg}"
+        f"  n={stats.received_samples}/{stats.requested_count} ({stats.family})",
+    ]
+    if baseline is not None and baseline.uses_baseline:
+        assert baseline.p95_of_max_ms is not None  # garantizado por uses_baseline
+        lines.append(
+            "  ref. historica de maximos (p95 de max_ms por corrida burst):"
+            f" {baseline.p95_of_max_ms:.1f}ms"
+            f" (n_corridas={baseline.sample_count})"
+        )
+    elif baseline is not None:
+        lines.append(
+            "  ref. historica de maximos: --"
+            f" (corridas burst n={baseline.sample_count}"
+            f" < min={baseline.min_runs};"
+            f" samples/corrida>={baseline.min_samples_per_run})"
+        )
+    else:
+        lines.append("  ref. historica de maximos: -- (sin DB en esta corrida)")
+    return lines
+
+
 class HistoricalComparisonSection(SectionFrame):
     """Seccion 4: comparacion contra baseline historico.
 
@@ -365,6 +407,12 @@ class HistoricalComparisonSection(SectionFrame):
             )
         lines.extend(
             _format_time_slot_baselines(state.get("time_slot_baselines") or {})
+        )
+        lines.extend(
+            _format_burst_stats(
+                state.get("burst_stats"),
+                state.get("burst_baseline"),
+            )
         )
         actual_probes = state.get("probes")
         if actual_probes:

@@ -293,6 +293,9 @@ class RealPingRunner:
                 jitter_ms=jitter,
                 packet_loss_pct=parsed.packet_loss_pct,
                 samples=samples,
+                # R4: plomar RTTs individuales para percentiles de cola
+                # en memoria (no se persisten; la DB guarda agregados).
+                rtt_ms=parsed.rtt_ms,
             ),
             timestamp=datetime.now(),
             family=family,

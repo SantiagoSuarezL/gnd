@@ -954,13 +954,46 @@ general". Antecedente visual: `best_hours_to_play`.
 alias legacy, global intacto), validaciones VO/params/config y
 formatter (15+ casos); suite completa verde; ruff/black/vulture limpios.
 
-### R4 — Burst probe y percentiles de cola (prototipo opt-in)
+### R4 — Burst probe y percentiles de cola (prototipo opt-in) — IMPLEMENTADO
 
-Ráfaga corta solo contra el target internacional y p95/max (p99 con ~30
-muestras equivale al máximo). Limitación Windows: el `ping` nativo no acepta
-intervalo de 150 ms; prototipar primero la mecánica real. Percentiles contra
-baseline de percentiles, nunca contra baseline de promedios. Sin cambio de
-veredicto hasta validar con R2.
+**Problema:** el probe normal (8 muestras) ve el promedio pero no la cola:
+un pico sostenido de 1-2 s dentro de la ventana queda diluido en `avg` y el
+`max` de 8 muestras es demasiado ruidoso como señal.
+
+**Alcance implementado (2026-12-09):**
+
+1. **Mecánica opt-in** (`config.probes.burst_enabled=False`,
+   `burst_count=30`): el probe `riot_international` IPv4 efectivo (R1)
+   reemplaza su count por `burst_count` dentro del pool paralelo — sin
+   probe extra ni provider nuevo (una sola fila persistida, `samples~30`;
+   motor/score usan su `avg` como hoy). Sin internacional IPv4 no hay
+   burst: nunca se sustituye por el CDN ni por IPv6. Limitación Windows:
+   el `ping` nativo no acepta intervalo de 150 ms (fijo ~1 s), así que el
+   burst de 30 tarda ~30 s — por eso es opt-in de prototipo.
+2. **Percentiles reales de la corrida** (nearest-rank; p95 = 29º de 30,
+   p99 ≈ máximo): `RealPingRunner` ploma los RTTs individuales al nuevo
+   campo `LatencyStats.rtt_ms` (default vacío, `compare=False`; la DB
+   sigue guardando solo agregados — **sin cambio de schema**) y
+   `analysis/burst.compute_burst_stats` calcula p95/max en memoria.
+   Sin RTTs plomados o con <10 muestras recibidas, p95 es ausente
+   (`--`), nunca 0.
+3. **Baseline de percentiles, nunca de promedios**: distribución de
+   `max_ms` solo de corridas burst previas (SUCCESS, IPv4,
+   `samples >= burst_count//2`, alias legacy R1,
+   `compute_burst_percentile_baseline`), p95 nearest-rank de la serie;
+   utilizable con n≥3 corridas mostrando n. Es referencia del máximo
+   actual (la DB no persiste RTTs individuales), no del p95 actual.
+4. **Superficie**: bloque "Burst internacional" en Historical Comparison
+   vía cachés `last_burst_stats`/`last_burst_baseline` de Etapa 5
+   (patrón R3, sin reabrir DB). **Sin cambio de veredicto**: el burst no
+   entra a baselines de score/motor hasta validar con R2.
+
+**Verificación:** tests nuevos de percentiles, plumbing del runner real,
+stats ausentes con guarda, baseline solo-burst (exclusiones por
+samples/familia/provider/outcome/período, alias legacy, guarda n≥3),
+validaciones de params/config, formatter y `execute()` e2e con DB real
+(count reemplazado, un solo probe, cachés pobladas); suite completa
+verde; ruff/black/vulture limpios.
 
 ### R5 — Bufferbloat bajo carga controlada (experimental, separado)
 

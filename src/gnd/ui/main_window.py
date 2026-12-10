@@ -820,6 +820,9 @@ class MainWindow:
         time_slot_baselines: dict[str, object] = dict(
             getattr(self._use_case, "last_time_slot_baselines", {}) or {}
         )
+        # R4: burst del run (report-only), mismo cache sin DB.
+        burst_stats = getattr(self._use_case, "last_burst_stats", None)
+        burst_baseline = getattr(self._use_case, "last_burst_baseline", None)
 
         current_state = {
             "recommendation": run.recommendation,
@@ -831,6 +834,8 @@ class MainWindow:
         hist_state = {
             "baselines": baselines,
             "time_slot_baselines": time_slot_baselines,
+            "burst_stats": burst_stats,
+            "burst_baseline": burst_baseline,
             "probes": run.probes,
         }
         rec_state = {

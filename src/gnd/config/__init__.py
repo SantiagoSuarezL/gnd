@@ -65,6 +65,12 @@ class Probes(BaseModel):
     ping_count: int = 8
     timeout_ms: int = 1000
     traceroute_max_hops: int = 30
+    # R4: burst probe opt-in (report-only). Si está activo, el probe al
+    # internacional IPv4 efectivo usa burst_count en vez de ping_count
+    # (~30s en Windows: intervalo fijo de 1s del ping nativo). No toca
+    # score/motor; percentiles en Historical Comparison.
+    burst_enabled: bool = False
+    burst_count: int = 30
 
 
 class GameDetection(BaseModel):

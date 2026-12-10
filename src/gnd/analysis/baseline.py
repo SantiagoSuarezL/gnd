@@ -31,6 +31,8 @@ import statistics
 from collections.abc import Collection
 from datetime import datetime, timedelta
 
+from gnd.analysis.burst import BURST_PERCENTILE, percentile_nearest_rank
+from gnd.models.burst_latency import BurstPercentileBaseline
 from gnd.models.historical_baseline import (
     HistoricalBaseline,
     TimeOfDayWindow,
@@ -229,6 +231,60 @@ def compute_time_slot_baseline(
         distinct_days=distinct_days,
         min_samples=min_samples,
         min_days=min_days,
+    )
+
+
+def compute_burst_percentile_baseline(
+    conn: sqlite3.Connection,
+    provider: str,
+    *,
+    period_days: int = 30,
+    now: datetime | None = None,
+    family: str = "ipv4",
+    min_samples_per_run: int,
+    min_runs: int = 3,
+    legacy_provider: str | None = None,
+    legacy_hosts: Collection[str] | None = None,
+) -> BurstPercentileBaseline:
+    """Baseline de percentiles R4 solo desde corridas burst previas.
+
+    La DB solo persiste agregados por probe, así que la serie histórica
+    es `max_ms` por corrida. Solo cuentan filas SUCCESS de la familia
+    pedida con `samples >= min_samples_per_run` (descarta los probes
+    normales de ping_count, que no son ráfagas), con el mismo alias
+    legacy R1 que `compute_baseline`. Devuelve el VO crudo:
+    `uses_baseline` aplica `min_runs`; el p95 de la serie es
+    nearest-rank y referencia al máximo actual, nunca al promedio.
+    """
+    if min_samples_per_run < 1:
+        raise ValueError(
+            f"min_samples_per_run debe ser >= 1, fue {min_samples_per_run}"
+        )
+    if min_runs < 1:
+        raise ValueError(f"min_runs debe ser >= 1, fue {min_runs}")
+    ref = now or datetime.now()
+    cutoff = (ref - timedelta(days=period_days)).isoformat()
+    condition, condition_params = _provider_condition(
+        provider, legacy_provider, legacy_hosts
+    )
+    rows = conn.execute(
+        f"""SELECT max_ms FROM probe_results
+           WHERE {condition}
+             AND outcome = 'SUCCESS'
+             AND family = ?
+             AND samples >= ?
+             AND timestamp >= ?
+           ORDER BY timestamp""",
+        (*condition_params, family, min_samples_per_run, cutoff),
+    ).fetchall()
+    maxima = [float(r[0]) for r in rows if r[0] is not None]
+    return BurstPercentileBaseline(
+        provider=provider,
+        period_days=period_days,
+        p95_of_max_ms=percentile_nearest_rank(maxima, BURST_PERCENTILE),
+        sample_count=len(maxima),
+        min_runs=min_runs,
+        min_samples_per_run=min_samples_per_run,
     )
 
 

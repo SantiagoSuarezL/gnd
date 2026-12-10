@@ -13,7 +13,12 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from gnd.analysis.baseline import compute_baseline, compute_time_slot_baseline
+from gnd.analysis.baseline import (
+    compute_baseline,
+    compute_burst_percentile_baseline,
+    compute_time_slot_baseline,
+)
+from gnd.analysis.burst import BURST_MIN_SAMPLES, compute_burst_stats
 from gnd.analysis.score import compute_network_score
 from gnd.domain.ports.connection_inspector import ConnectionInspector
 from gnd.domain.ports.database import DatabaseConnectionFactory
@@ -27,6 +32,7 @@ from gnd.domain.ports.ping_runner import PingRunner
 from gnd.domain.ports.traceroute_runner import TracerouteRunner
 from gnd.logging import RunContextAdapter
 from gnd.models.active_game_server import ActiveGameServerInfo
+from gnd.models.burst_latency import BurstLatencyStats, BurstPercentileBaseline
 from gnd.models.diagnostic_run import DiagnosticRun
 from gnd.models.dns_measurement import DnsOutcome, DnsResolution
 from gnd.models.game_endpoint import GameEndpoint
@@ -165,6 +171,12 @@ class DiagnosticParams:
     baseline_peak_end: str = "22:30"
     baseline_time_slot_min_samples: int = 10
     baseline_time_slot_min_days: int = 5
+    # R4: burst probe opt-in contra el internacional IPv4 efectivo.
+    # Reemplaza el count de ese único probe (sin probe extra ni
+    # provider nuevo); percentiles report-only en la UI. Defaults =
+    # feature apagada, corrida idéntica a pre-R4.
+    burst_enabled: bool = False
+    burst_count: int = 30
 
     def __post_init__(self) -> None:
         # Fail-fast de config estática (mismo criterio que el builder de
@@ -180,6 +192,14 @@ class DiagnosticParams:
             raise ValueError(
                 "baseline_time_slot_min_days debe ser >= 1, fue "
                 f"{self.baseline_time_slot_min_days}"
+            )
+        if self.burst_count < 1:
+            raise ValueError(f"burst_count debe ser >= 1, fue {self.burst_count}")
+        if self.burst_enabled and self.burst_count < BURST_MIN_SAMPLES:
+            raise ValueError(
+                "burst_count con burst activo debe ser >= "
+                f"{BURST_MIN_SAMPLES} (mínimo para un p95 presentable), fue "
+                f"{self.burst_count}"
             )
 
 
@@ -249,6 +269,11 @@ class RunFullDiagnostics:
         # R3: baseline por franja del run (report-only). Mismo ciclo de
         # vida que ``last_baselines``: cache para la UI sin reabrir DB.
         self.last_time_slot_baselines: dict[str, TimeSlotBaseline] = {}
+        # R4: burst del run (report-only). Stats de la corrida actual y
+        # baseline de percentiles solo-desde-burst; None si el burst no
+        # corrió (apagado o sin internacional IPv4 configurado).
+        self.last_burst_stats: BurstLatencyStats | None = None
+        self.last_burst_baseline: BurstPercentileBaseline | None = None
 
     def execute(
         self,
@@ -316,6 +341,8 @@ class RunFullDiagnostics:
                     "dns_timeout_ms": params.dns_timeout_ms,
                     "dns_include_ipv6": params.dns_include_ipv6,
                     "inspect_interface_enabled": (params.inspect_interface_enabled),
+                    "burst_enabled": params.burst_enabled,
+                    "burst_count": params.burst_count,
                 },
             },
         )
@@ -428,10 +455,26 @@ class RunFullDiagnostics:
                     )
                 )
 
+        # R4: burst opt-in = reemplazar el count del primer probe
+        # ``riot_international`` IPv4 (endpoint efectivo R1) en vez de
+        # agregar un probe extra. Sin internacional IPv4 configurado no
+        # hay burst: nunca se sustituye por CDN ni por IPv6.
+        burst_idx: int | None = None
+        ping_counts = [params.ping_count] * len(ping_specs)
+        if params.burst_enabled:
+            for idx, (_ip, _name, provider, family) in enumerate(ping_specs):
+                if provider == _PROVIDER_RIOT_INTERNATIONAL and family == "ipv4":
+                    burst_idx = idx
+                    ping_counts[idx] = params.burst_count
+                    break
+
         notify(f"Pings en paralelo: {len(ping_specs)} probes")
         log.info("stage.start pings", extra={"event": "stage.start", "stage": "pings"})
         ping_results = self._run_pings_in_parallel(
-            ping_specs, params.ping_count, params.ping_timeout_ms
+            ping_specs,
+            params.ping_count,
+            params.ping_timeout_ms,
+            counts=ping_counts,
         )
         probes.extend(ping_results)
         log.info(
@@ -440,6 +483,8 @@ class RunFullDiagnostics:
                 "event": "stage.finish",
                 "stage": "pings",
                 "n_probes": len(ping_results),
+                "burst_enabled": params.burst_enabled and burst_idx is not None,
+                "burst_count": params.burst_count if burst_idx is not None else None,
             },
         )
 
@@ -618,6 +663,14 @@ class RunFullDiagnostics:
         )
         baselines: dict[str, HistoricalBaseline] = {}
         time_slot_baselines: dict[str, TimeSlotBaseline] = {}
+        burst_baseline: BurstPercentileBaseline | None = None
+        # R4: probe del burst según el índice de spec (el pool devuelve
+        # resultados en el mismo orden que las specs).
+        burst_probe: ProbeResult | None = (
+            ping_results[burst_idx]
+            if burst_idx is not None and burst_idx < len(ping_results)
+            else None
+        )
         # Pedir una conexion NUEVA aqui (en el hilo del execute) — Regla
         # de Oro 9.1. compute_baseline lee de probe_results. La conn se
         # cierra al terminar la Etapa 5 (read-only, no necesitamos
@@ -675,10 +728,47 @@ class RunFullDiagnostics:
                         min_days=params.baseline_time_slot_min_days,
                         **legacy_kwargs,  # type: ignore[arg-type]
                     )
+                # R4 (report-only): baseline de percentiles solo desde
+                # corridas burst previas (samples >= burst_count//2
+                # descarta los probes normales). NO entra a baselines:
+                # score/motor siguen sobre el global de promedios.
+                if burst_probe is not None:
+                    burst_baseline = compute_burst_percentile_baseline(
+                        baseline_conn,
+                        provider=_PROVIDER_RIOT_INTERNATIONAL,
+                        period_days=params.baseline_period_days,
+                        now=started_at,
+                        family="ipv4",
+                        min_samples_per_run=max(1, params.burst_count // 2),
+                        legacy_provider=_PROVIDER_RIOT_PUBLIC_LEGACY,
+                        legacy_hosts=self._legacy_hosts_for(
+                            _PROVIDER_RIOT_INTERNATIONAL, targets
+                        ),
+                    )
             finally:
                 baseline_conn.close()
         self.last_baselines = baselines  # cache publica para UI
         self.last_time_slot_baselines = time_slot_baselines
+        # R4: percentiles de la corrida actual (en memoria, desde el
+        # probe ya ejecutado) + baseline histórico cacheados para la UI.
+        self.last_burst_stats = (
+            compute_burst_stats(burst_probe, requested_count=params.burst_count)
+            if burst_probe is not None
+            else None
+        )
+        self.last_burst_baseline = burst_baseline
+        if self.last_burst_stats is not None:
+            log.info(
+                "burst.stats",
+                extra={
+                    "event": "burst.stats",
+                    "provider": self.last_burst_stats.provider,
+                    "family": self.last_burst_stats.family,
+                    "received_samples": self.last_burst_stats.received_samples,
+                    "p95_ms": self.last_burst_stats.p95_ms,
+                    "max_ms": self.last_burst_stats.max_ms,
+                },
+            )
         log.info(
             "stage.finish baseline",
             extra={
@@ -1008,12 +1098,17 @@ class RunFullDiagnostics:
         specs: list[tuple[str, str, str, str]],
         count: int,
         timeout_ms: int,
+        *,
+        counts: list[int] | None = None,
     ) -> list[ProbeResult]:
         """Lanza todos los pings en paralelo con ThreadPoolExecutor.
 
         Cada spec es (target_ip, target_name, provider, family). El family
         se propaga a ``PingRunner.ping(family=...)`` (Fase 12a.4); si todas
         las specs son 'ipv4' el comportamiento es idéntico a pre-12a.4.
+        ``counts`` (R4) permite un count por spec alineado por índice
+        (el burst reemplaza el count de su probe); si es None, todas
+        usan ``count``.
 
         EP §1.2: un ping individual que falle no aborta los demas. Cada
         ``PingRunner.ping()`` ya captura excepciones y devuelve un
@@ -1036,7 +1131,7 @@ class RunFullDiagnostics:
                     target_ip=target_ip,
                     target_name=target_name,
                     provider=provider,
-                    count=count,
+                    count=counts[idx] if counts is not None else count,
                     timeout_ms=timeout_ms,
                     family=family,
                 )
