@@ -119,7 +119,9 @@ GND diferencia explícitamente entre:
   del juego (ver `TECHNICAL_SPEC.md` §2.2).
 
 Toda la arquitectura (base de datos, análisis histórico, motor de recomendación)
-trata estos dos como `provider` separados (`riot_public` vs `riot_game_server`)
+trata la infraestructura pública y el servidor de partida como `provider`
+separados (`riot_cdn_local` vs `riot_international` vs `riot_game_server`;
+las filas históricas legadas `riot_public` se mapean en lectura)
 para no contaminar el baseline histórico ni las recomendaciones. La Fase 14.0a
 extiende esto con un tier `exact_ip` (IP cruda del LCU) que funciona en todas
 las regiones sin depender de mappings de hostnames regionales no documentados.

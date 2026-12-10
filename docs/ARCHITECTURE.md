@@ -81,10 +81,10 @@ Este es el elemento arquitectónico distintivo de GND frente a un ping tool gen�
 
 **Implicación de diseño:** el módulo `diagnostics/riot/` debe tener DOS sub-componentes desacoplados:
 
-1. `RiotPublicEndpointProbe` — pinguea la(s) IP(s) públicas configurables (ej. `auth.riotgames.com` → `104.16.119.50` vía Cloudflare) como proxy de "salud general de Riot".
+1. `RiotPublicEndpointProbe` — pinguea los endpoints públicos configurables, **separados por rol** (R1): `auth.riotgames.com` → `104.16.119.50` vía Cloudflare como `riot_international` (proxy de salud/tránsito hacia US-East, único proxy público de las Reglas 4/5), y `lol.secure.dyn.riotcdn.net` como `riot_cdn_local` (señal de peering/edge cercano, no proxy del game server).
 2. `ActiveGameServerDetector` — un puerto (`Protocol`) con implementación por defecto vía enumeración de conexiones de proceso (`psutil`, filtrando UDP del proceso `League of Legends.exe`), y opcionalmente reforzado con la **Live Client Data API** (`https://127.0.0.1:2999/liveclientdata/`) para confirmar que hay partida activa y sincronizar el momento del sondeo.
 
-Estos dos componentes alimentan registros **distintos** en la base histórica (`provider = "riot_public"` vs `provider = "riot_game_server"`), para que la comparación histórica compare peras con peras.
+Estos componentes alimentan registros **distintos** en la base histórica (`provider = "riot_cdn_local"` vs `provider = "riot_international"` vs `provider = "riot_game_server"`; las filas viejas `riot_public` se mapean en lectura por `target_ip`), para que la comparación histórica compare peras con peras.
 
 ## 5. Flujo de datos — ejecución completa (un clic)
 

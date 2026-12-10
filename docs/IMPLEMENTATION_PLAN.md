@@ -802,6 +802,114 @@ ruff+black+vulture limpio.
 
 ---
 
+## Mejoras de Run Diagnostics (post-Fase 15/16.1, pre-Fase 16) — PLAN
+
+Contexto: `Run Diagnostics` (pre-partida) y `Evaluar partida` (Fase 16.1, en vivo)
+miden cosas distintas. Esta mejora refuerza el diagnóstico pre-partida sin tocar
+el assessment en vivo ni su separación de `Recommendation`/`_rule5`.
+Orden de ejecución dentro del plan: **R1 → R2 → R3 → R4 → R5**.
+
+### R1 — Providers Riot separados + helper de `responsible` (prioridad inmediata)
+
+**Problema:** `auth.riotgames.com` (tránsito internacional vía Cloudflare, ~78 ms
+desde LATAM) y `lol.secure.dyn.riotcdn.net` (edge/CDN cercano, ~13 ms) comparten
+provider `riot_public`. El baseline histórico los promedia y el motor toma el
+último probe del provider, así que un deterioro del salto internacional puede
+quedar invisible para la Regla 5. Además, export/reportes muestran
+`unknown` crudo, a diferencia de la UI.
+
+**Alcance:**
+
+1. Providers explícitos, sin tocar `RealPingRunner` ni `riot_game_server`:
+   - `riot_international` → `auth.riotgames.com`
+   - `riot_cdn_local` → `lol.secure.dyn.riotcdn.net`
+   - `riot_game_server` → intacto (`exact_ip` vía LCU, Fase 14).
+2. Config (`targets`): campos nuevos `riot_cdn_local`, `riot_international`,
+   `riot_cdn_local_ipv6`, `riot_international_ipv6` (rename limpio; los defaults
+   reproducen los hosts actuales — el `config.toml` del repo no sobrescribe
+   `[targets]`). `LeagueOfLegendsModule.public_endpoints()` declara el provider
+   correcto por host/familia; `DiagnosticTargets`, fallback sin módulo y etapa
+   DNS consumen la misma división.
+3. Consumidores a actualizar en el mismo cambio:
+   - detector anti-telemetría (unión de ambos grupos de hosts para exclusión);
+   - `ValorantModule` lee la unión bajo `valorant_public` (comportamiento
+     observable sin cambio; su división queda fuera de R1);
+   - visualización: default histórico Riot pasa a `riot_international`.
+4. Baseline retrocompatible **en lectura, sin migración de datos**: al pedir el
+   baseline de `riot_international`/`riot_cdn_local` se incluyen filas legacy
+   `provider="riot_public"` cuyo `target_ip` (host original persistido) pertenece
+   al grupo nuevo. Alias genérico en el cálculo (la capa de aplicación aporta
+   provider legacy + hosts; `analysis/` no hardcodea conocimiento de LoL).
+   Aplica también a las lecturas visuales por provider.
+5. Motor y traceroute sin dependencia del orden entre providers:
+   - Reglas 4/5 evalúan `riot_international` (o `riot_game_server` si tiene
+     stats) contra su baseline propio. `riot_cdn_local` no es proxy: se
+     persiste, se muestra y tiene baseline/Historical Comparison, pero no
+     dispara Regla 4/5 en R1.
+   - Traceroute de juego selecciona explícitamente `riot_international` por
+     familia; si no está configurado, no se sustituye por el CDN.
+   - Contrato R1: un endpoint efectivo por `(provider, family)` en los proxies
+     Riot. Un futuro segundo target internacional bajo el mismo provider
+     exigirá selección por target/rol.
+6. Helper puro compartido
+   `format_responsible_component(component, verdict=None)` junto a
+   `RESPONSIBLE_COMPONENTS` en `models/recommendation.py`:
+   `unknown + safe_to_play → "ninguno (sin problemas detectados)"`;
+   otro `unknown → "sin determinar"`; conocidos sin cambio. Lo consumen
+   `ui/sections.py`, `export/markdown_renderer.py` y `reports/composer.py`
+   (en el composer se normaliza **cada run con su veredicto antes** de contar
+   el agregado). El valor canónico en DB sigue siendo `unknown`.
+7. Segundo target de Miami fuera del ASN de Cloudflare: **fuera de R1** hasta
+   verificar empíricamente DNS/ASN/ruta/respuesta (Regla de Oro 14.0a.1).
+
+**Definition of Done (R1):**
+
+- Con endpoints en orden invertido, la Regla 5 sigue usando el internacional;
+  internacional >2× su baseline dispara aunque el CDN esté perfecto; solo-CDN
+  degradado no dispara Regla 5.
+- Baseline mixto legacy+new sin doble conteo ni mezcla de hosts; filas viejas
+  exportadas siguen mostrando `riot_public` (fidelidad histórica).
+- Traceroute Riot va al internacional aunque el CDN figure primero.
+- UI, export Markdown y agregado de reportes nunca muestran `unknown` crudo.
+- Tras los tests: grep de `riot_public` en `src/` + revisión de la whitelist
+  `[tool.vulture]` en `pyproject.toml` — no contiene literales del provider
+  hoy, pero hay que confirmar que el rename no deje símbolos huérfanos ni
+  falsos positivos nuevos. Solo se agregan entradas a la whitelist si son
+  falsos positivos genuinos (Protocolo 35); código muerto real se borra.
+- Suite verde; `ruff`, `black --check` y `vulture` (repo completo) limpios.
+
+### R2 — Correlación histórica pre-partida vs partida real (report-only)
+
+Cruzar cada `LiveMatchSession` con el último `DiagnosticRun` terminado en los
+15 min previos (ventana configurable; usar `RunHistoryReader` +
+`LiveMatchSessionRepository` existentes, sin cambio de schema). Reporte de
+cobertura y correlaciones simples (score/veredicto, salto internacional, hop
+de traceroute, franja horaria vs spikes/`latency_max_ms` live). **Sin veredicto
+ni predicción nueva** hasta validar con datos; alimenta la Fase 16.
+
+### R3 — Baseline por franja horaria (primero report-only)
+
+Baseline global vs franja pico (p. ej. 19:00–22:30) en Historical Comparison,
+con fallback al global salvo mínimos de corridas/días. Recién con datos
+suficientes se evalúa uso en score/motor. Antecedente visual: `best_hours_to_play`.
+
+### R4 — Burst probe y percentiles de cola (prototipo opt-in)
+
+Ráfaga corta solo contra el target internacional y p95/max (p99 con ~30
+muestras equivale al máximo). Limitación Windows: el `ping` nativo no acepta
+intervalo de 150 ms; prototipar primero la mecánica real. Percentiles contra
+baseline de percentiles, nunca contra baseline de promedios. Sin cambio de
+veredicto hasta validar con R2.
+
+### R5 — Bufferbloat bajo carga controlada (experimental, separado)
+
+Caso de uso opt-in separado (no dentro del run normal): reposo/carga/
+recuperación con pings al gateway y al internacional bajo carga
+controlada. Validar falsos negativos (carga fija baja en enlaces anchos) y
+ensayar contra una carga real conocida antes de confiar en el resultado.
+
+---
+
 ## Fase 16 — (Futuro, fuera de alcance básico)
 
 Reservada para mejoras posteriores, a priorizar cuando Fase 15 esté cerrada:

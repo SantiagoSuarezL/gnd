@@ -31,7 +31,7 @@ class LatencyStats:
 class ProbeResult:
     target_name: str          # "gateway", "google_dns", "riot_game_server", etc.
     target_ip: str
-    provider: str              # clave estable para histórico: "local" | "google" | "cloudflare" | "quad9" | "riot_public" | "riot_game_server"
+    provider: str              # clave estable para histórico: "local" | "google" | "cloudflare" | "quad9" | "riot_cdn_local" | "riot_international" | "riot_game_server"
     outcome: ProbeOutcomeKind
     stats: LatencyStats | None  # None si outcome != SUCCESS
     timestamp: datetime
@@ -113,7 +113,10 @@ El enfoque original (enumear conexiones UDP del proceso vía `psutil`) **no func
 
 El detector primario para v1 usa dos señales combinadas:
 1. `LiveClientApi.is_game_active()` → `True` = hay partida activa (confirmado funcionando).
-2. `targets.riot_public` (hostnames: `auth.riotgames.com`, `lol.secure.dyn.riotcdn.net`) → proxy de salud de la conexión a infraestructura Riot. Si hay partida activa + riot_public saludable → conexión a Riot OK. Si hay partida activa + riot_public degradado → problema específico de Riot.
+2. Endpoints públicos Riot **separados por rol** (R1 de Mejoras de Run Diagnostics):
+   - `targets.riot_international` (`auth.riotgames.com`, vía Cloudflare hacia US-East) → proxy de salud de la conexión a infraestructura Riot y **único proxy público** que evalúan las Reglas 4/5 cuando no hay game server medible.
+   - `targets.riot_cdn_local` (`lol.secure.dyn.riotcdn.net`, edge/CDN cercano) → señal de peering/salida local: se persiste y se grafica en Historical Comparison, pero **no** es proxy del game server ni dispara las Reglas 4/5.
+   Si hay partida activa + riot_international saludable → conexión a Riot OK. Si hay partida activa + riot_international degradado → problema específico de Riot/tránsito.
 
 El código `ActiveGameServerDetector` (psutil) **se mantiene en el repo** (`src/gnd/diagnostics/riot/active_game_server_detector.py`) con la limitación documentada, como base para v1.1 (Npcap) y porque puede funcionar en otros SO si algún día se porta.
 
@@ -134,7 +137,7 @@ El código `ActiveGameServerDetector` (psutil) **se mantiene en el repo** (`src/
 - El puerto/token de la LCU API (para lobby, no in-game) se lee del archivo `lockfile` en el directorio de instalación de League — útil para un futuro `analysis/` que quiera saber en qué fase del juego está el usuario (queue, champ select, in-game) sin adivinar.
 - Filtrar siempre IPs privadas (RFC1918) y loopback del resultado — son conexiones locales del propio cliente, no del servidor de partida.
 
-**Limitación conocida v1:** En Windows, la IP exacta del servidor de partida **no es obtenible** sin Npcap. El sistema usa `riot_public` como proxy — el motor de recomendación (Fase 5) ya maneja correctamente el caso `active_game_server=None` usando `riot_public` como única señal Riot (Regla 4, Regla 5).
+**Limitación conocida v1:** En Windows, la IP exacta del servidor de partida **no es obtenible** sin Npcap. El sistema usa `riot_international` como proxy — el motor de recomendación (Fase 5) ya maneja correctamente el caso `active_game_server=None` usando `riot_international` como única señal Riot pública (Regla 4, Regla 5); `riot_cdn_local` no cumple ese rol.
 
 ### 2.3 Traceroute
 
@@ -164,7 +167,7 @@ CREATE TABLE diagnostic_runs (
 CREATE TABLE probe_results (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id TEXT NOT NULL REFERENCES diagnostic_runs(run_id),
-    provider TEXT NOT NULL,           -- 'local' | 'google' | 'cloudflare' | 'quad9' | 'riot_public' | 'riot_game_server'
+    provider TEXT NOT NULL,           -- 'local' | 'google' | 'cloudflare' | 'quad9' | 'riot_cdn_local' | 'riot_international' | 'riot_game_server' (legacy: 'riot_public')
     target_ip TEXT NOT NULL,
     outcome TEXT NOT NULL,            -- SUCCESS | FILTERED | UNREACHABLE | TIMEOUT
     avg_ms REAL,
@@ -194,7 +197,7 @@ CREATE TABLE active_game_servers (
 CREATE INDEX idx_probe_provider_time ON probe_results(provider, timestamp);
 ```
 
-**Regla clave:** `riot_public` y `riot_game_server` son providers **distintos** en la tabla. El cálculo de baseline histórico (`analysis/baseline.py`) siempre agrupa `WHERE provider = ?` — nunca se debe promediar la IP fija de infraestructura junto con las IPs dinámicas de partidas reales, o el baseline queda contaminado.
+**Regla clave:** `riot_cdn_local`, `riot_international` y `riot_game_server` son providers **distintos** en la tabla. El cálculo de baseline histórico (`analysis/baseline.py`) agrupa por provider — nunca se debe promediar el edge CDN local junto con el tránsito internacional ni con las IPs dinámicas de partidas reales, o el baseline queda contaminado. **Compatibilidad de lectura (R1):** las filas históricas guardadas como `provider="riot_public"` se asignan en lectura a `riot_international` o `riot_cdn_local` según su `target_ip` (host original persistido); no se migran ni reescriben las filas.
 
 ---
 
@@ -215,6 +218,8 @@ def compute_baseline(provider: str, period_days: int = 30) -> HistoricalBaseline
 ```
 
 **Importante (gap identificado en el spec original):** la comparación no debe ser un simple "actual vs promedio" — debe usar desviación estándar. Un valor solo se marca como anómalo si excede `avg + (k * stddev)`, con `k` configurable (default 2.0). Esto evita falsos positivos por fluctuación normal de red.
+
+**Lectura legacy `riot_public` (R1):** al calcular el baseline de `riot_international` o `riot_cdn_local`, la consulta incluye además las filas históricas con `provider="riot_public"` cuyo `target_ip` pertenece al grupo correspondiente. Así se conservan las muestras previas al rename sin migración destructiva ni doble conteo.
 
 ### 4.2 Network Score (0–100)
 
@@ -239,8 +244,8 @@ Reglas ordenadas por prioridad de diagnóstico (evaluar de arriba hacia abajo, l
 1. **Gateway local inestable** (packet_loss > threshold O jitter > threshold en provider="local") → `responsible_component = "local"`, verdict = `not_recommended_ranked` o peor.
 2. **Todo malo** (Google, Cloudflare Y Quad9 todos degradados) → `responsible_component = "isp"`.
 3. **Google y Quad9 OK, Cloudflare degradado** → `responsible_component = "cloudflare"`.
-4. **Internet general OK, solo Riot (público o game server) degradado** → `responsible_component = "riot"`.
-5. **Riot game server específicamente >2x baseline** (usando el dato de partida real, no el público) → mensaje específico: "tu ruta actual a la partida es Xms más lenta que tu promedio histórico".
+4. **Internet general OK, solo Riot (`riot_international` como proxy público, o game server) degradado** → `responsible_component = "riot"`. `riot_cdn_local` no actúa como proxy en estas reglas.
+5. **Riot game server específicamente >2x baseline** (usando el dato de partida real; si no es medible, `riot_international` contra **su** baseline) → mensaje específico: "tu ruta actual a la partida es Xms más lenta que tu promedio histórico".
 6. **Packet loss alto en cualquier provider relevante** → verdict nunca puede ser `safe_to_play`, independiente de la latencia.
 7. **Jitter alto sostenido** → verdict máximo `playable`, nunca `safe_to_play` para ranked.
 
@@ -267,7 +272,10 @@ hop_jump_threshold_ms = 40.0
 google_dns = "8.8.8.8"
 cloudflare = "1.1.1.1"
 quad9 = "9.9.9.9"
-riot_public = ["auth.riotgames.com", "lol.secure.dyn.riotcdn.net"]  # hostnames, no IPs fijas
+riot_international = ["auth.riotgames.com"]            # tránsito US-East vía Cloudflare (proxy público de las Reglas 4/5)
+riot_cdn_local = ["lol.secure.dyn.riotcdn.net"]          # edge/CDN cercano: señal de peering, no proxy del game server
+riot_international_ipv6 = []                             # opt-in, vacío = sin probes v6 de este grupo
+riot_cdn_local_ipv6 = []                                 # opt-in, vacío = sin probes v6 de este grupo
 
 [probes]
 ping_count = 20
@@ -286,7 +294,7 @@ path = "%APPDATA%/GND/history.db"
 dark_mode = true
 ```
 
-**Nota sobre infraestructura de Riot:** Riot rota su infraestructura pública entre CDNs (Cloudflare, Akamai). Las IPs `104.160.x.x` citadas en versiones anteriores de este documento son legacy y probablemente inalcanzables desde ISP de LATAM. Por eso `riot_public` se configura con **hostnames** en vez de IPs fijas; `RealPingRunner` resuelve DNS inline (ver `real_ping_runner.py:_resolve_target`) antes de pinguear. Si se necesitan IPs concretas (ej. para debugging), se pueden reemplazar temporalmente en `config.toml`, pero el default debe mantenerse como hostnames para adaptarse a cambios de CDN sin tocar código.
+**Nota sobre infraestructura de Riot:** Riot rota su infraestructura pública entre CDNs (Cloudflare, Akamai). Las IPs `104.160.x.x` citadas en versiones anteriores de este documento son legacy y probablemente inalcanzables desde ISP de LATAM. Por eso los endpoints públicos de Riot (`riot_international`/`riot_cdn_local`) se configuran con **hostnames** en vez de IPs fijas; `RealPingRunner` resuelve DNS inline (ver `real_ping_runner.py:_resolve_target`) antes de pinguear. Si se necesitan IPs concretas (ej. para debugging), se pueden reemplazar temporalmente en `config.toml`, pero el default debe mantenerse como hostnames para adaptarse a cambios de CDN sin tocar código.
 
 Validado con Pydantic `BaseSettings` al arranque; falla rápido y con mensaje claro si el archivo está mal formado (nunca falla silenciosamente).
 
@@ -300,14 +308,14 @@ Validado con Pydantic `BaseSettings` al arranque; falla rápido y con mensaje cl
 | Host no responde a nada | `UNREACHABLE` | Cuenta como degradación, entra al motor de reglas |
 | Timeout de sondeo | `TIMEOUT` | Se reintenta 1 vez antes de marcar como tal |
 | `psutil.AccessDenied` al escanear proceso | Excepción capturada → resultado `active_game_server=None` con log de advertencia | UI muestra "ejecutar como administrador para detección de partida" |
-| Proceso de LoL no está corriendo | `active_game_server=None`, sin error | Se usa solo `riot_public` para el diagnóstico Riot |
+| Proceso de LoL no está corriendo | `active_game_server=None`, sin error | Se usa solo `riot_international` para el diagnóstico Riot |
 | DB corrupta o inaccesible | Excepción de infraestructura capturada en el borde de la capa Application | UI muestra error claro, la corrida en memoria no se pierde (se puede reintentar guardar) |
 
 ---
 
 ## 8. Gaps identificados respecto al documento original (para que Opus los priorice)
 
-- Diferenciación explícita `riot_public` vs `riot_game_server` en todo el pipeline (antes no existía).
+- Diferenciación explícita `riot_cdn_local` vs `riot_international` vs `riot_game_server` en todo el pipeline (antes existía solo la separación público vs game server).
 - Uso de UDP (no solo TCP) para detección de conexión de partida.
 - Baseline estadístico con desviación estándar, no promedio simple.
 - Fallback TCP SYN para diferenciar "ICMP bloqueado" de "host caído" con mayor confianza.
