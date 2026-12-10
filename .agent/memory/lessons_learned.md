@@ -7,7 +7,7 @@
 > en detalle completo. Si al cerrar una fase nueva quedan reglas de 3+ fases
 > atrás, las más viejas pasan verbatim a `lessons_learned_archive.md` y se
 > reemplazan por una línea en el índice de archivadas abajo.
-> Hoy: detalle activo = Fase 12b.4 (12b.4.1, 12b.4.2 flake, 12b.4.3 WARP restore, 12b.4.4, 12b.4.5) + Fase 12b.5 (12b.5.1) + Fase 13 (13.1) + Fase 14.0a (14.0a.1 DNS regional) + R1 (R1.1 alias legacy genérico, R1.2 selección por provider/familia) + R2 (R2.1 pareo por finished_at con margen de lectura, R2.2 Pearson con guardas n≥3) + R3 (R3.1 ventana por franja `[start, end)` con mínimos y fallback explícito).
+> Hoy: detalle activo = Fase 12b.4 (12b.4.1, 12b.4.2 flake, 12b.4.3 WARP restore, 12b.4.4, 12b.4.5) + Fase 12b.5 (12b.5.1) + Fase 13 (13.1) + Fase 14.0a (14.0a.1 DNS regional) + R1 (R1.1 alias legacy genérico, R1.2 selección por provider/familia) + R2 (R2.1 pareo por finished_at con margen de lectura, R2.2 Pearson con guardas n≥3) + R3 (R3.1 ventana por franja `[start, end)` con mínimos y fallback explícito) + R4 (R4.1 percentiles de cola: plumbing individual sin romper igualdad/persistencia + baseline solo desde agregados burst).
 
 ## Índice de reglas archivadas (Fases 1-9, 12b.1-12b.2, 12b.3)
 
@@ -558,4 +558,18 @@ del valor insuficientemente soportado; y una única referencia temporal
 para ambos lados de la comparación. Y report-only hasta acumular
 datos: mostrar la segmentación no autoriza a alimentarla al veredicto.
 Ausente ≠ señal también al segmentar (extiende R2.2).*
+
+---
+
+## Regla de Oro R4.1 [Percentiles de cola: plombar individuales sin romper igualdad/persistencia; baseline solo desde agregados burst]
+
+**Problema (R4, 2026-12-09):** un p95 necesita los RTTs individuales, pero el modelo de dominio solo guarda agregados (avg/min/max/jitter) y la DB persiste solo agregados: el parser los obtenía y el runner los descartaba. Sin plomarlos no hay percentil real (solo aproximaciones desde avg/max); persistirlos exigía schema nuevo para un prototipo. Y comparar el p95 de la corrida contra el baseline de promedios viola el plan: mezcla dos estadísticos distintos.
+
+**Decisión:**
+- `LatencyStats.rtt_ms` opcional (`tuple`, default vacío, `compare=False`): la igualdad/hash históricos no cambian y la DB no persiste la lista (sin cambio de schema). Si está poblado, se valida consistente con min/avg/max y `len == samples` en el propio VO. Vacío = runner/fake sin plomería → p95 ausente, nunca derivado del promedio.
+- Percentil nearest-rank con guardas propias: p95 solo con ≥10 RTTs recibidos (con ~30, p95 es el 29º valor y p99 ≡ máximo — por eso se reporta p95/max, no p99); probe no-SUCCESS → ausentes con 0 recibidas; sin lista individual → max/avg agregados sí, p95 no.
+- **Baseline de percentiles desde lo único persistido**: p95 (nearest-rank) sobre `max_ms` por corrida, solo de filas burst (SUCCESS, misma familia, `samples >= umbral` que descarta los probes normales), con el alias legacy R1. Es referencia del máximo actual — etiquetada así en la UI, nunca presentada como "el p95 histórico" — utilizable solo con n≥3 corridas mostrando n (con n=3 equivale al mayor de los tres máximos: referencia gruesa inicial).
+- El burst **reemplaza el count del único probe efectivo** del target en vez de agregar un probe extra: un segundo probe del mismo provider rompería la selección del motor (último por provider, R1.2) y el doble conteo en baselines.
+
+**Regla de Oro:** *Cuando una métrica nueva necesita datos individuales que el modelo solo guarda agregados, plomá la lista como campo opcional `compare=False` validado contra los agregados declarados — la igualdad histórica y la persistencia no se tocan, y "sin lista" degrada a ausente explícito, no a número inventado. El baseline de esa métrica se construye solo desde filas comparables a la medición nueva (mismo tipo de corrida, filtradas por sus propios agregados persistidos) y se etiqueta por lo que es (referencia de máximos, no p95 histórico). Percentil contra baseline de promedio está prohibido: cada estadístico contra su propia distribución, con n visible y mínimos que degradan a `--`.*
 

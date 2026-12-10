@@ -864,3 +864,31 @@ verbatim pasó a `session_log_archive.md`.
 
 **Pendiente:** R3 (baseline por franja horaria, primero report-only) solo con autorización. Commits de R2 + push a `origin/main` realizados al cierre de esta sesión.
 
+---
+
+### Sesión 2026-12-09 — Implementación y cierre de R3 (baseline por franja horaria, report-only)
+
+**Objetivo cumplido: R3 implementado según el plan (§Mejoras de Run Diagnostics) con las 4 decisiones cerradas con el usuario antes de codear: ventana pico vs resto configurable (19:00–22:30), mínimos n≥10/días≥5, superficie Historical Comparison para todos los providers, siempre report-only. Sin cambio de schema; score/motor/anomalía (`avg + 2σ`) siguen sobre el baseline global intacto. Suite: 1173 unit + 17 integration. Commits de la fase + push realizados al cierre de esta sesión (ver `git log`).**
+
+**1) Core (cálculo nuevo en `analysis/`, sin schema ni red).**
+- `models/historical_baseline.py`: `TimeOfDayWindow(start, end)` frozen — valida `HH:MM` estricto (con cero a izquierda), ventana `[start, end)`, cruza medianoche si start > end; `contains_moment`. `TimeSlotBaseline` frozen (global/slot/window/`in_peak`/`distinct_days`/mínimos): `uses_time_slot` solo con `min_samples` y `min_days` cumplidos; `bucket_label` usado por el formatter de UI (Vulture lo verificó).
+- `analysis/baseline.py`: `compute_time_slot_baseline(conn, provider, *, period_days, window, reference, global_baseline=None, min_samples=10, min_days=5, legacy_*)` — baseline crudo de la franja que contiene a `reference` (pico o complementaria) vs global del mismo período; solo `SUCCESS` (nunca 0 por medición fallida, Regla 4.1), alias legacy R1 por `target_ip`, días distintos vía `date(timestamp)`. Refactor interno compartido (`_provider_condition`, `_window_condition`, `_fetch_samples`, `_baseline_from_samples`); `compute_baseline` conserva comportamiento (test de global intacto).
+
+**2) Orquestador, config y UI.**
+- `DiagnosticParams` (defaults backwards-compat): `baseline_peak_start/end="19:00"/"22:30"`, `baseline_time_slot_min_samples=10`, `baseline_time_slot_min_days=5`; `__post_init__` fail-fast (ventana/mínimos inválidos = config estática corrupta, no degrada en silencio).
+- Etapa 5 de `RunFullDiagnostics`: tras el global de cada provider calcula la franja en la **misma conexión** (mismo alias legacy R1) con referencia `started_at`; el global ahora se computa con `now=started_at` para que ambos compartan exactamente el período (hallazgo del test e2e: antes el global usaba `now()` de Etapa 5 y la franja `started_at`). Cachés públicas `last_baselines` + `last_time_slot_baselines` para la UI sin reabrir DB (Regla 9.1). La franja **no** entra a `baselines`: score/motor/anomalía intactos.
+- `config.Thresholds`: `baseline_peak_start/end`, `baseline_time_slot_min_samples/days`; wiring en `composition_root` → `DiagnosticParams`.
+- UI: bloque "Baseline por franja" en Historical Comparison (`ui/sections._format_time_slot_baselines`, puro): por provider global vs franja (avg, n, días, fuente `franja`/`global (fallback)`); franja insuficiente → `--`, nunca el promedio crudo como señal. `MainWindow._apply_run` pasa `time_slot_baselines` vía `getattr` (backwards-compat con use cases sin el atributo). Sin slots, la sección queda byte-idéntica a pre-R3.
+- `docs/IMPLEMENTATION_PLAN.md` §R3 reescrito como implementado (alcance + decisiones + verificación).
+
+**3) Verificación (PROTOCOLO_SALIDA pasos 1, 2 y 4).**
+- Tests nuevos (23): `tests/test_baseline_time_slot.py` (formatos de ventana inválidos ×6, bordes `[start, end)` exactos, wrap de medianoche, pico usa franja, fallback por días y por n por separado, off-peak complementaria, bordes 19:00/22:30 en SQL, no-SUCCESS nunca 0, alias legacy dentro de franja, global intacto vs `compute_baseline`, validaciones VO/params/config, formatter fallback `--`, execute end-to-end) + aserciones de caché `last_time_slot_baselines` en `tests/test_sqlite_threading.py`.
+- `pytest tests/ -q`: **1173 passed, 17 deselected** (1150 + 23; 1 warning Tcl conocido 12b.4.2). `pytest tests/ -m integration -q`: **17 passed** (~108 s; se tocó código de DB/baseline).
+- `ruff check .` + `black --check .` limpios (232 archivos); `vulture` (config del repo) limpio — cazó `effective_baseline`/`bucket_label` solo-usados-en-tests: `bucket_label` quedó usado por el formatter y `effective_baseline` se eliminó (muerto real; el fallback lo expresa `uses_time_slot`). **Whitelist sin cambios.**
+- **Flujo real** (paso 4): test e2e permanente con DB archivo temporal (`SqliteConnectionFactory` + `SqliteDiagnosticsRepository` reales, fakes solo en red): siembra 12 pico a 50 ms/6 días + 10 off-peak a 10 ms/10 días, `execute` con reloj fijo 2026-01-31 20:00 → slot pico utilizable (n=12, 6 días, 50.0 ms) y global intacto (22 muestras). Este flujo destapó la desalineación de referencias (global `now()` vs franja `started_at`) y quedó corregida con test que la atrapa.
+- Higiene de repo al cierre: stamp tracked `graphify-out/cache/last_query_stamp` restaurado con `git restore`; staging solo por paths explícitos (nunca `git add -A`); `config.toml` sigue ignorado por `.gitignore` y no trackeado.
+
+**Rotación (PROTOCOLO_SALIDA):** sesión R2 (2026-12-09) comprimida a 1 línea en HISTORIAL y su detalle verbatim pasó a `session_log_archive.md` (+5991 caracteres, delta verificado sin pérdida). Regla de Oro nueva en `lessons_learned.md` (R3.1 ventana `[start, end)` + mínimos con fallback explícito). `INDEX.md`/`roadmap.md`/`tech_stack.md` actualizados en este cierre. Ediciones de `.agent/memory/*` solo con `edit`/`write`, sin PowerShell.
+
+**Pendiente:** R4 (burst probe + p95/max solo internacional, prototipo opt-in) solo con autorización; luego R5. Después, Fase 16. Commits de R3 + push a `origin/main` realizados al cierre de esta sesión.
+

@@ -11,19 +11,22 @@
 >   sonido) + resumen persistido + indicador en UI.
 > - **Fase 16** (futuro): correlación con recursos locales, overlay, predicción.
 >
-> **Última sesión (2026-12-09):** **R3 implementado y cerrado** — baseline por
-> franja horaria report-only en Historical Comparison: ventana pico
-> configurable (19:00–22:30 default, `[start, end)`, cruza medianoche) vs
-> global del mismo período (misma referencia `started_at`), mínimos
-> n≥10/días≥5 con fallback explícito al global; sin tocar score/motor ni
-> cambio de schema. Verificación: **1173 unit + 17 integration**,
-> ruff+black+vulture limpios (whitelist sin cambios), flujo real e2e con
-> DB sembrada OK. R4-R5 planificadas. Ver `session_log.md`. Sesión previa
-> R2 en `session_log_archive.md`.
+> **Última sesión (2026-12-09):** **R4 implementado y cerrado** — burst
+> probe opt-in (`config.probes.burst_enabled/burst_count`, default off/30)
+> que reemplaza el count del `riot_international` IPv4 efectivo; p95/max
+> nearest-rank de la corrida en memoria vía `LatencyStats.rtt_ms`
+> (`compare=False`, sin cambio de schema) y baseline de percentiles solo
+> desde corridas burst previas (p95 de `max_ms`, n≥3). Bloque "Burst
+> internacional" report-only en Historical Comparison; sin tocar
+> score/motor/veredicto. Verificación: **1188 unit + 17 integration**,
+> ruff+black+vulture limpios (whitelist sin cambios), validación in-vivo
+> con la app real (4 corridas burst del usuario: p95 estable 90–91 ms,
+> pico aislado max=157 ms visible solo por el burst). R5 planificada.
+> Ver `session_log.md`. Sesión previa R3 en `session_log_archive.md`.
 >
-> **Fases 1-15 completadas + R1 + R2 + R3.** Próximo trabajo: **Mejoras de Run Diagnostics
-> R4** (implementar con autorización; plan en `docs/IMPLEMENTATION_PLAN.md`),
-> luego R5. Después, **Fase 16** (correlación con recursos locales,
+> **Fases 1-15 completadas + R1 + R2 + R3 + R4.** Próximo trabajo: **Mejoras de Run Diagnostics
+> R5** (implementar con autorización; plan en `docs/IMPLEMENTATION_PLAN.md`).
+> Después, **Fase 16** (correlación con recursos locales,
 > overlay always-on-top, predicción pre-partida). Observación abierta:
 > ponderación DNS genéricos bajo VPN. TECHNICAL_SPEC §2.2 v2 pendiente (doc).
 
@@ -90,7 +93,7 @@
   - [x] **R1** Providers Riot separados `riot_international`/`riot_cdn_local` + helper `unknown` compartido + baseline legacy en lectura — **IMPLEMENTADO Y CERRADO (2026-12-09)**. Rename limpio en config/targets/specs/motor; Reglas 4/5 y traceroute por provider/familia (sin sustitución por CDN); alias legacy genérico en baseline y visualización (la aplicación aporta provider+hosts); consumidores actualizados (detector anti-telemetría por unión, Valorant por unión, DNS, charts). DoD: grep `riot_public` en `src/` solo alias legacy intencional; whitelist Vulture revisada sin cambios; **1125 unit + 17 integration**, ruff+black+vulture limpios, flujo real OK. Scripts auxiliares corregidos. Commits al cierre. Ver `session_log.md`.
   - [x] **R2** Correlación histórica `DiagnosticRun`→`LiveMatchSession` (report-only, sin predicción) — **IMPLEMENTADO Y CERRADO (2026-12-09)**. Pareo por último `finished_at` en ventana configurable (`config.live_match.pre_match_correlation_window_minutes`, default 15; límite de sesiones 50), lectura con margen por filtro `started_at` del reader y filtro exacto en el cálculo; internacional `riot_international` (IPv4 preferido, legacy `riot_public`→None); Pearson descriptivo con guardas n≥3/varianza (`None`→`--`), grupos por veredicto/franja horaria/hop culpable; pestaña UI "Correlación" on-demand (worker). Sin veredicto/predicción nueva ni schema. **1150 unit + 17 integration**, ruff+black+vulture limpios (whitelist sin cambios), flujo real con DB temporal OK. Commits + push al cierre. Ver `session_log.md` (Reglas R2.1/R2.2).
   - [x] **R3** Baseline por franja horaria (report-only, sin uso en score/motor) — **IMPLEMENTADO Y CERRADO (2026-12-09)**. Ventana pico configurable `config.thresholds.baseline_peak_start/end` (default 19:00–22:30, `[start, end)`, cruza medianoche), mínimos `baseline_time_slot_min_samples` (10) y `baseline_time_slot_min_days` (5, días distintos) con fallback al global (`--` + fuente `global (fallback)`, n/días reales visibles); `compute_time_slot_baseline` con alias legacy R1 y solo `SUCCESS`; global y franja anclados a `started_at`. Bloque "Baseline por franja" en Historical Comparison (todos los providers) vía `last_time_slot_baselines`. **1173 unit + 17 integration**, ruff+black+vulture limpios (whitelist sin cambios), flujo real e2e con DB sembrada OK. Commits + push al cierre. Ver `session_log.md` (Regla R3.1).
-  - [ ] **R4** Burst probe + p95/max solo para internacional (prototipo; limitación Windows).
+  - [x] **R4** Burst probe + p95/max solo para internacional (prototipo opt-in) — **IMPLEMENTADO Y CERRADO (2026-12-09)**. `config.probes.burst_enabled=False`/`burst_count=30`: el probe `riot_international` IPv4 efectivo reemplaza su count en el pool paralelo (sin probe extra ni provider nuevo; limitación Windows ~1 s entre pings ⇒ ~30 s, por eso opt-in). `LatencyStats.rtt_ms` (`compare=False`, validado contra agregados; la DB persiste solo agregados, sin cambio de schema) plomado por `RealPingRunner`; `analysis/burst.compute_burst_stats` p95 nearest-rank solo con RTTs plomados y n≥10 (ausente ≠ 0); `compute_burst_percentile_baseline` solo desde corridas burst SUCCESS IPv4 (`samples >= burst_count//2`), alias legacy R1, utilizable con n≥3 corridas. Bloque "Burst internacional" en Historical Comparison vía `last_burst_*`; sin tocar score/motor/veredicto. **1188 unit + 17 integration**, ruff+black+vulture limpios (whitelist sin cambios), validación in-vivo OK (4 corridas reales; el usuario deja el burst activo en su config local). Commits + push al cierre. Ver `session_log.md` (Regla R4.1).
   - [ ] **R5** Bufferbloat bajo carga controlada (experimental, opt-in separado).
 - [ ] **Fase 16** — (Futuro) Correlación con recursos locales, overlay always-on-top, predicción pre-partida. Tecnologías opcionales: `pynvml`, `pywin32`, `icmplib`. Opción B (RTT in-game) **ya resuelta vía logs del cliente**; la vía Npcap/ENet queda como fallback teórico sin ventaja práctica.
 
