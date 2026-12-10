@@ -835,3 +835,32 @@ verbatim pasó a `session_log_archive.md`.
 
 **Pendiente:** R2 (correlación histórica report-only) solo con autorización. Commits de R1 + planificación previa realizados al cierre (sin push).
 
+---
+
+### Sesión 2026-12-09 — Implementación y cierre de R2 (correlación histórica pre-partida vs partida real, report-only)
+
+**Objetivo cumplido: R2 implementado según el plan (§Mejoras de Run Diagnostics) con las 3 decisiones cerradas con el usuario antes de codear: superficie core + pestaña UI, pareo por `finished_at`, y correlaciones descriptivas + Pearson sin veredicto ni predicción. Sin cambio de schema (reusa `RunHistoryReader` + `LiveMatchSessionRepository`). Suite: 1150 unit + 17 integration. Commits de la fase + push realizados al cierre de esta sesión (ver `git log`).**
+
+**1) Core (núcleo nuevo, sin tocar DB ni red).**
+- `models/pre_match_correlation.py`: VOs frozen `PreMatchCorrelationPair` (validación exhaustiva: gap consistente, score/veredicto cerrados, hora consistente, métricas opcionales finitas), `CorrelationStat` (valor solo con n≥3), `CorrelationGroupStat`, `PreMatchCorrelationReport` (cobertura derivada `paired/unpaired/coverage_ratio`). Sin campos de veredicto/score propios: el score y el veredicto del par son datos observados del run, no una conclusión nueva.
+- `application/pre_match_correlation.py`: `PreMatchCorrelationConfig(window_minutes=15.0, sessions_limit=50)` + función pura `correlate_pre_match(sessions, runs, config)` + `PreMatchCorrelationUseCase` (lee `list_recent(limit)` y `get_runs_in_period(fetch_start, fetch_end)`; sin sesiones no lee runs). Pareo: último run con `finished_at ∈ [session.started_at − ventana, session.started_at]` (empate determinista por `started_at`/`run_id`); un run que termina después del inicio no cuenta. Como el reader filtra por `started_at` y el pareo es por `finished_at`, la lectura lleva 1 h de margen previo (`_FETCH_MARGIN`) y +1 s al final; el cálculo filtra exacto.
+- **Internacional**: probe `riot_international` efectivo (IPv4 preferido, último ante duplicados — mismo criterio que el motor); legacy `riot_public` → `None` (no separable de la CDN); probe no-SUCCESS → `None` excluido de correlaciones, nunca 0 (Regla 4.1). Hop culpable solo del traceroute `riot_international` (con flag `has_international_traceroute` para distinguir "sin traceroute" de "sin hop").
+- **Pearson descriptivo** con guardas: `None` si n<3 (con n=2 siempre es ±1) o varianza cero en algún eje; clamp a [-1,1] por redondeo. Cuatro correlaciones: score↔`latency_max` live, score↔spikes, internacional↔`latency_max`, internacional↔spikes. Grupos: por veredicto pre-partida (orden canónico), por franja horaria de inicio (`HH:00`), y con/sin hop culpable (solo pares con traceroute internacional).
+
+**2) Config, wiring y UI.**
+- `config.LiveMatch`: `pre_match_correlation_window_minutes=15.0` + `pre_match_correlation_sessions_limit=50`.
+- `composition_root.build_pre_match_correlation()`: adapters SQLite reales sobre factory nueva (Regla 9.1), config desde settings. `__main__` lo construye siempre (stateless) y lo pasa a `MainWindow(pre_match_correlation=...)` — kwarg opcional, None = botón deshabilitado (backwards-compat, patrón Fase 15.5).
+- Pestaña **"Correlación"** tras "Partida" (`ui/pre_match_correlation_section.py`, patrón Charts/LiveResult): botón "Actualizar correlación" → worker thread + `root.after` (patrón assessment Fase 16.1; la sección no conoce puertos ni DB). Formatter puro `format_pre_match_correlation`: cobertura (con `unpaired_sessions` — lo usa Vulture-verificado), correlaciones con `--` si no calculables, grupos y tabla de pares; ausente = `--`, nunca inventado. Error → `show_error` sin mostrar pares viejos como actuales.
+- `docs/IMPLEMENTATION_PLAN.md` §R2 reescrito como implementado (alcance + decisiones + verificación).
+
+**3) Verificación (PROTOCOLO_SALIDA pasos 1, 2 y 4).**
+- Tests nuevos (25): `tests/test_pre_match_correlation.py` (pareo último-en-ventana, borde exacto de ventana inclusivo, run que termina después excluido, ventana configurable, IPv4>IPv6, timeout→None, legacy→None, hop solo internacional, Pearson ±1 exacto/n<3/varianza cero, grupos, validaciones de VOs/config, use case con fakes) + `tests/test_pre_match_correlation_section.py` (formatter: cobertura, `intl --`, sin sesiones/sin pares; smoke `MainWindow._apply_correlation` con Tk real y destrucción del root).
+- `pytest tests/ -q`: **1150 passed, 17 deselected** (1125 + 25). `pytest tests/ -m integration -q`: **17 passed** (~107 s; paso 1: se tocó wiring de DB en `composition_root`, aunque no adapters ni red).
+- `ruff check .` + `black --check .` limpios; `vulture` (config del repo, `src/gnd`) limpio — cazó `unpaired_sessions` como muerto y quedó usado en el formatter. **Whitelist sin cambios.**
+- **Flujo real** (paso 4): DB temporal (`GND_DATABASE__PATH` a temp, nunca la del usuario): siembra vía adapters SQLite reales (`SqliteDiagnosticsRepository.save_run` + `SqliteLiveMatchSessionRepository.save`) y lectura vía `build_pre_match_correlation().execute()`: 1 sesión, 1 par, intl 85.0 ms, gap 300 s, formatter OK. Script temporal borrado tras verificar.
+- Higiene de repo al cierre: artefactos de consultas Graphify en `graphify-out/` (untracked) NO stageados; stamp tracked `cache/last_query_stamp` restaurado con `git restore`. Staging solo por paths explícitos (nunca `git add -A`); `config.toml` sigue ignorado por `.gitignore` y no trackeado.
+
+**Rotación (PROTOCOLO_SALIDA):** sesión R1 (2026-12-09) comprimida a 1 línea en HISTORIAL y su detalle verbatim pasó a `session_log_archive.md` (+6005 caracteres, delta verificado sin pérdida). Reglas de Oro nuevas en `lessons_learned.md` (R2.1 pareo finished_at con margen de lectura, R2.2 Pearson con guardas). `INDEX.md`/`roadmap.md`/`tech_stack.md` actualizados en este cierre. Ediciones de `.agent/memory/*` solo con `edit`/`write`, sin PowerShell.
+
+**Pendiente:** R3 (baseline por franja horaria, primero report-only) solo con autorización. Commits de R2 + push a `origin/main` realizados al cierre de esta sesión.
+

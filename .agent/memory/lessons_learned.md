@@ -7,7 +7,7 @@
 > en detalle completo. Si al cerrar una fase nueva quedan reglas de 3+ fases
 > atrás, las más viejas pasan verbatim a `lessons_learned_archive.md` y se
 > reemplazan por una línea en el índice de archivadas abajo.
-> Hoy: detalle activo = Fase 12b.4 (12b.4.1, 12b.4.2 flake, 12b.4.3 WARP restore, 12b.4.4, 12b.4.5) + Fase 12b.5 (12b.5.1) + Fase 13 (13.1) + Fase 14.0a (14.0a.1 DNS regional) + R1 (R1.1 alias legacy genérico, R1.2 selección por provider/familia) + R2 (R2.1 pareo por finished_at con margen de lectura, R2.2 Pearson con guardas n≥3).
+> Hoy: detalle activo = Fase 12b.4 (12b.4.1, 12b.4.2 flake, 12b.4.3 WARP restore, 12b.4.4, 12b.4.5) + Fase 12b.5 (12b.5.1) + Fase 13 (13.1) + Fase 14.0a (14.0a.1 DNS regional) + R1 (R1.1 alias legacy genérico, R1.2 selección por provider/familia) + R2 (R2.1 pareo por finished_at con margen de lectura, R2.2 Pearson con guardas n≥3) + R3 (R3.1 ventana por franja `[start, end)` con mínimos y fallback explícito).
 
 ## Índice de reglas archivadas (Fases 1-9, 12b.1-12b.2, 12b.3)
 
@@ -512,4 +512,50 @@ bajo mínimos explícitos (n<3, sin varianza), en vez de emitir el número
 formalmente calculable pero sin información. "Se pudo calcular" ≠
 "tiene sentido mostrarlo". Ausente ≠ 0 también en agregados: excluí el
 par de ese cálculo y contá el n real.*
+
+---
+
+## Regla de Oro R3.1 [Baseline por franja: ventana `[start, end)` + mínimos con fallback explícito]
+
+**Problema (R3, 2026-12-09):** el baseline global promedia todo el día:
+una franja pico sistemáticamente peor (p. ej. 19:00–22:30) queda diluida
+en el promedio y la comparación histórica no distingue "malo para esta
+hora" de "malo en general". Segmentar por franja sin mínimos de evidencia
+produce lo contrario que se busca: un "baseline pico" calculado con 2
+muestras de un mismo día (anómalo por un microondas) parece señal y
+contamina cualquier decisión posterior.
+
+**Decisión:**
+- Una ventana pico configurable vs su complementaria (default
+  `19:00`–`22:30`, `config.thresholds`), formato `HH:MM` estricto con
+  cero a izquierda; si `start > end` cruza medianoche. Borde
+  **[start, end)**: 19:00 entra a pico, 22:30 sale a la complementaria —
+  documentado en el VO y blindado con tests en el instante exacto.
+- La franja solo es utilizable con **ambos** mínimos: `min_samples`
+  (default 10) probes `SUCCESS` **y** `min_days` (default 5) días
+  distintos en el período. Debajo de cualquiera de los dos, la fuente
+  mostrada es el global y el valor de franja va como ausente (`--`),
+  con n/días reales siempre visibles al lado. 12 muestras en un solo
+  día alcanzan n pero no son evidencia de franja: por eso días
+  distintos es un eje separado, no redundante con n.
+- **Referencia temporal única**: global y franja se computan anclados
+  al mismo instante (`started_at` del run). Si cada cálculo usa su
+  propio `now()`, la comparación mezcla dos períodos distintos aunque
+  la diferencia sea de segundos — el borde del período es parte del
+  resultado. (Hallazgo del test e2e R3: con reloj fijo, el global
+  anclado a `now()` real devolvía 0 muestras contra 12 de la franja.)
+- Report-only primero: aunque la franja alcance mínimos, **no** entra
+  a los baselines de score/motor/anomalía. Recién con datos suficientes
+  se evalúa uso en el veredicto. Solo `SUCCESS` (Regla 4.1) y con el
+  mismo alias legacy R1 que el global.
+
+**Regla de Oro:** *Toda segmentación temporal de un baseline exige:
+borde inclusivo/exclusivo documentado y blindado con test en el
+instante exacto del borde; mínimos de muestras **y** de contexto
+(días distintos — n alto en un día no es evidencia de franja);
+fallback explícito al agregado global mostrando n/días reales en vez
+del valor insuficientemente soportado; y una única referencia temporal
+para ambos lados de la comparación. Y report-only hasta acumular
+datos: mostrar la segmentación no autoriza a alimentarla al veredicto.
+Ausente ≠ señal también al segmentar (extiende R2.2).*
 
