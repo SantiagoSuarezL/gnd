@@ -20,6 +20,7 @@ from gnd.analysis.score import (
     JITTER_CEILING_MS,
     PACKET_LOSS_CEILING_PCT,
     compute_network_score,
+    compute_network_score_breakdown,
     normalize_internet_health,
     normalize_jitter,
     normalize_local_stability,
@@ -29,6 +30,7 @@ from gnd.analysis.score import (
 from gnd.database.schema import ensure_schema
 from gnd.models.historical_baseline import HistoricalBaseline
 from gnd.models.latency_stats import LatencyStats
+from gnd.models.network_score import NetworkScoreBreakdown, NetworkScoreComponent
 from gnd.models.probe_result import ProbeOutcomeKind, ProbeResult
 
 # ── Helpers ────────────────────────────────────────────────────────────
@@ -755,3 +757,124 @@ def test_score_all_internet_probes_missing_redistributes() -> None:
         f"Score completo ({score_full}) vs sin internet ({score_no_internet}) "
         f"diferencia: {diff}"
     )
+
+
+# ── Tests: desglose del score (rediseño export 2026-12-11) ──────────────
+
+
+def test_breakdown_total_coincide_con_compute_network_score() -> None:
+    """El breakdown es la misma cuenta: total identico al escalar."""
+    probes = [
+        _make_probe("google", 10.0),
+        _make_probe("cloudflare", 12.0),
+        _make_probe("local", 5.0),
+        _make_probe("riot_game_server", 25.0),
+    ]
+    baselines = {
+        "riot_game_server": HistoricalBaseline("riot_game_server", 30, 25.0, 2.0, 30),
+    }
+    breakdown = compute_network_score_breakdown(probes, baselines)
+    assert breakdown.total_score == compute_network_score(probes, baselines)
+    assert [c.name for c in breakdown.components] == [
+        "riot_latency",
+        "packet_loss",
+        "jitter",
+        "internet_health",
+        "local_stability",
+    ]
+
+
+def test_breakdown_fallback_riot_international_en_prepartida() -> None:
+    """Sin game server, el componente Riot usa el proxy internacional.
+
+    Feedback de export 2026-12-11: sin fallback el 35% se redistribuia
+    siempre en pre-partida e inflaba los demas componentes.
+    """
+    probes = [
+        _make_probe("google", 10.0),
+        _make_probe("cloudflare", 12.0),
+        _make_probe("local", 5.0),
+        _make_probe("riot_international", 40.0),
+    ]
+    baselines = {
+        "riot_international": HistoricalBaseline(
+            "riot_international", 30, 50.0, 5.0, 30
+        ),
+    }
+    breakdown = compute_network_score_breakdown(probes, baselines)
+    by_name = {c.name: c for c in breakdown.components}
+    # 40 <= baseline 50 → 100; la fuente queda registrada en detail.
+    assert by_name["riot_latency"].score == 100.0
+    assert by_name["riot_latency"].detail == "riot_international"
+    # Con el componente presente ya no hay redistribucion inflada.
+    assert breakdown.effective_weight(by_name["internet_health"]) == pytest.approx(0.15)
+    assert breakdown.total_score == compute_network_score(probes, baselines)
+
+
+def test_breakdown_game_server_tiene_prioridad_sobre_proxy() -> None:
+    """Game server medido manda, aunque el proxy este mejor."""
+    probes = [
+        _make_probe("riot_game_server", 100.0),
+        _make_probe("riot_international", 40.0),
+    ]
+    baselines = {
+        "riot_game_server": HistoricalBaseline("riot_game_server", 30, 25.0, 2.0, 30),
+        "riot_international": HistoricalBaseline(
+            "riot_international", 30, 50.0, 5.0, 30
+        ),
+    }
+    breakdown = compute_network_score_breakdown(probes, baselines)
+    riot = {c.name: c for c in breakdown.components}["riot_latency"]
+    assert riot.score == 0.0  # 100ms >> threshold 25 + 1.5*2
+    assert riot.detail == "riot_game_server"
+
+
+def test_breakdown_game_server_sin_medicion_cae_a_proxy() -> None:
+    """Probe al game server sin stats (TIMEOUT) → fallback internacional."""
+    probes = [
+        ProbeResult(
+            target_name="riot_game_server",
+            target_ip="1.2.3.4",
+            provider="riot_game_server",
+            outcome=ProbeOutcomeKind.TIMEOUT,
+            stats=None,
+            timestamp=datetime.now(),
+        ),
+        _make_probe("riot_international", 40.0),
+    ]
+    baselines = {
+        "riot_international": HistoricalBaseline(
+            "riot_international", 30, 50.0, 5.0, 30
+        ),
+    }
+    breakdown = compute_network_score_breakdown(probes, baselines)
+    riot = {c.name: c for c in breakdown.components}["riot_latency"]
+    assert riot.score == 100.0
+    assert riot.detail == "riot_international"
+
+
+def test_breakdown_sin_internet_redistribuye_peso() -> None:
+    """Sin DNS publicos: internet_health ausente (None), peso efectivo 0."""
+    probes = [_make_probe("local", 5.0)]
+    breakdown = compute_network_score_breakdown(probes, {})
+    by_name = {c.name: c for c in breakdown.components}
+    assert by_name["internet_health"].score is None
+    assert breakdown.effective_weight(by_name["internet_health"]) == 0.0
+    # El probe local tambien alimenta loss/jitter: activos = .25+.20+.05,
+    # el peso efectivo de local es .05/.50 = 10%.
+    assert breakdown.effective_weight(by_name["local_stability"]) == pytest.approx(0.1)
+
+
+def test_breakdown_sin_probes_total_cero() -> None:
+    breakdown = compute_network_score_breakdown([], {})
+    assert breakdown.total_score == 0
+    assert all(c.score is None for c in breakdown.components)
+
+
+def test_breakdown_rechaza_total_inconsistente() -> None:
+    """Un total que no sale de los componentes es un VO invalido."""
+    with pytest.raises(ValueError):
+        NetworkScoreBreakdown(
+            components=(NetworkScoreComponent("riot_latency", 1.0, 50.0),),
+            total_score=90,
+        )

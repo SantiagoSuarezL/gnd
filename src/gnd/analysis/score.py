@@ -8,6 +8,7 @@ Las formulas de normalizacion estan documentadas en codigo
 from __future__ import annotations
 
 from gnd.models.historical_baseline import HistoricalBaseline
+from gnd.models.network_score import NetworkScoreBreakdown, NetworkScoreComponent
 from gnd.models.probe_result import ProbeOutcomeKind, ProbeResult
 
 # ── Pesos del score (TECHNICAL_SPEC.md §4.2) ──────────────────────────
@@ -160,6 +161,18 @@ def compute_network_score(
 ) -> int:
     """Computa el Network Score 0-100 (TECHNICAL_SPEC.md §4.2).
 
+    Delega en :func:`compute_network_score_breakdown` y devuelve solo el
+    total entero — el desglose por componente vive en el breakdown.
+    """
+    return compute_network_score_breakdown(probes, baselines).total_score
+
+
+def compute_network_score_breakdown(
+    probes: list[ProbeResult],
+    baselines: dict[str, HistoricalBaseline],
+) -> NetworkScoreBreakdown:
+    """Computa el Network Score desglosado por componente (§4.2).
+
     Pesos base:
         Riot latency vs baseline: 35%
         Packet loss: 25%
@@ -178,21 +191,45 @@ def compute_network_score(
         baselines: dict{provider: HistoricalBaseline} pre-computados.
 
     Returns:
-        int 0-100 (redondeo del score float).
+        ``NetworkScoreBreakdown`` con los 5 componentes (``score=None``
+        = sin datos, peso redistribuido) y el total entero 0-100.
     """
     # Indexar probes por provider
     by_provider: dict[str, ProbeResult] = {}
     for p in probes:
         by_provider[p.provider] = p
 
-    # ── Componente 1: Latencia Riot game server (35%) ──
+    # ── Componente 1: Latencia Riot vs baseline (35%) ──
+    # Prioridad: game server real medido. Sin medicion usable (pre-partida
+    # o probe no exitoso), fallback al proxy riot_international efectivo
+    # contra SU baseline — el mismo criterio de seleccion de la Regla 5
+    # del motor (riot_cdn_local nunca actua como proxy, R1). Sin este
+    # fallback el 35% se redistribuia siempre en pre-partida e inflaba
+    # el peso de los demas componentes (feedback de export 2026-12-11).
+    riot_provider: str | None = None
+    riot_current_ms: float | None = None
     riot_server = by_provider.get("riot_game_server")
-    riot_baseline = baselines.get(
-        "riot_game_server", HistoricalBaseline("riot_game_server", 30, 0, 0, 0)
-    )
+    if riot_server is not None and riot_server.stats is not None:
+        riot_provider = "riot_game_server"
+        riot_current_ms = riot_server.stats.avg_ms
+    else:
+        intl_candidates = [
+            p
+            for p in probes
+            if p.provider == "riot_international" and p.stats is not None
+        ]
+        if intl_candidates:
+            # Un endpoint efectivo por (provider, family): IPv4 preferido.
+            intl_candidates.sort(key=lambda p: p.family != "ipv4")
+            riot_provider = "riot_international"
+            assert intl_candidates[0].stats is not None
+            riot_current_ms = intl_candidates[0].stats.avg_ms
     riot_score: float | None = None
-    if riot_server and riot_server.stats:
-        riot_score = normalize_riot_latency(riot_server.stats.avg_ms, riot_baseline)
+    if riot_provider is not None and riot_current_ms is not None:
+        riot_baseline = baselines.get(
+            riot_provider, HistoricalBaseline(riot_provider, 30, 0, 0, 0)
+        )
+        riot_score = normalize_riot_latency(riot_current_ms, riot_baseline)
 
     # ── Componente 2: Packet loss — el PEOR de todos los providers (25%) ──
     probed = [p for p in probes if p.stats is not None]
@@ -221,20 +258,31 @@ def compute_network_score(
         local_score = normalize_local_stability(gateway)
 
     # ── Redistribucion de pesos ──
-    # Componentes con datos: (peso_base, score). Si score es None, se excluye.
-    components: list[tuple[float, float]] = [
-        (WEIGHT_RIOT_LATENCY, riot_score),
-        (WEIGHT_PACKET_LOSS, loss_score),
-        (WEIGHT_JITTER, jitter_score),
-        (WEIGHT_INTERNET_HEALTH, internet_score),
-        (WEIGHT_LOCAL_STABILITY, local_score),
-    ]
+    # Componentes con datos: (peso_base, score). Si score es None, se excluye
+    # del total pero queda registrado en el desglose (ausente ≠ 0).
+    components = (
+        NetworkScoreComponent(
+            "riot_latency",
+            WEIGHT_RIOT_LATENCY,
+            riot_score,
+            detail=riot_provider or "",
+        ),
+        NetworkScoreComponent("packet_loss", WEIGHT_PACKET_LOSS, loss_score),
+        NetworkScoreComponent("jitter", WEIGHT_JITTER, jitter_score),
+        NetworkScoreComponent(
+            "internet_health", WEIGHT_INTERNET_HEALTH, internet_score
+        ),
+        NetworkScoreComponent("local_stability", WEIGHT_LOCAL_STABILITY, local_score),
+    )
 
-    active = [(w, s) for w, s in components if s is not None]
+    active = [(c.weight, c.score) for c in components if c.score is not None]
     if not active:
-        return 0
+        return NetworkScoreBreakdown(components=components, total_score=0)
 
     total_weight = sum(w for w, _ in active)
     weighted = sum(w * s for w, s in active) / total_weight
 
-    return max(0, min(100, round(weighted)))
+    return NetworkScoreBreakdown(
+        components=components,
+        total_score=max(0, min(100, round(weighted))),
+    )

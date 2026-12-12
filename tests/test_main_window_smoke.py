@@ -39,7 +39,6 @@ class TestMainWindowSmoke:
             CurrentStatusSection,
             HistoricalComparisonSection,
             NetworkTestsSection,
-            RecommendationsSection,
             RouteAnalysisSection,
         )
 
@@ -76,12 +75,14 @@ class TestMainWindowSmoke:
 
         window = MainWindow(use_case=use_case, targets=targets, params=params)
 
-        # Las 5 secciones son instancias de las clases esperadas.
+        # Las secciones son instancias de las clases esperadas.
+        # La antigua Recommendations se fusiono en Current Status
+        # (rediseño 2026-12-11): ya no existe pestaña ni atributo.
         assert isinstance(window._sec_current, CurrentStatusSection)
         assert isinstance(window._sec_tests, NetworkTestsSection)
         assert isinstance(window._sec_route, RouteAnalysisSection)
         assert isinstance(window._sec_hist, HistoricalComparisonSection)
-        assert isinstance(window._sec_rec, RecommendationsSection)
+        assert not hasattr(window, "_sec_rec")
 
         # Fase 10: la sexta pestaña ChartsSection también existe.
         assert isinstance(window._sec_charts, ChartsSection)
@@ -240,7 +241,8 @@ class TestMainWindowSmoke:
         from gnd.ui.main_window import MainWindow
 
         # Probe con packet_loss > 0 — debe aparecer en NetworkTestsSection
-        # y RecommendationsSection.
+        # y en Current Status (fusiono las anomalias de la antigua
+        # Recommendations).
         pierdo_rtt_runner = FakePingRunner()
         from gnd.models.latency_stats import LatencyStats
         from gnd.models.probe_result import ProbeOutcomeKind, ProbeResult
@@ -303,8 +305,8 @@ class TestMainWindowSmoke:
                 or "perdid" in network_tests_text.lower()
             )
 
-            rec_text = window._sec_rec._body.get("1.0", "end")
-            assert "perdid" in rec_text.lower() or "loss" in rec_text.lower()
+            current_text = window._sec_current._body.get("1.0", "end")
+            assert "perdid" in current_text.lower() or "loss" in current_text.lower()
         finally:
             window._root.destroy()
 
@@ -518,8 +520,13 @@ class TestMainWindowSmoke:
             # Validar el archivo escrito.
             assert target_path.exists()
             content = target_path.read_text(encoding="utf-8")
-            assert "# GND — Reporte de diagnóstico" in content
+            assert "# GND — Reporte de diagnóstico de red" in content
             assert f"`{run.run_id}`" in content
+            # Privacidad: ninguna IP del entorno del usuario viaja al .md
+            # (ni la del gateway LAN ni las de los targets configurados).
+            assert "192.168.1.1" not in content
+            assert "8.8.8.8" not in content
+            assert "1.1.1.1" not in content
             # Confirmation messagebox fue invocado.
             assert any("Export" in m for m in messageboxes_shown) or reraise_msg
         finally:
@@ -588,8 +595,8 @@ def test_componente_responsable_no_dice_unknown_cuando_todo_esta_bien():
     )
     window = MainWindow(use_case=Mock(), targets=Mock(), params=Mock())
     try:
-        window._sec_rec.update_state({"recommendation": rec})
-        body = window._sec_rec._body.get("1.0", "end")
+        window._sec_current.update_state({"recommendation": rec})
+        body = window._sec_current._body.get("1.0", "end")
         assert "ninguno (sin problemas detectados)" in body
         assert "unknown" not in body
     finally:

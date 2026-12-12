@@ -48,7 +48,10 @@ from gnd.domain.ports.speed_test_controller import SpeedTestController
 from gnd.domain.ports.warp_controller import WarpController
 from gnd.export import render_run_to_markdown
 from gnd.models.bufferbloat import BufferbloatResult
+from gnd.models.burst_latency import BurstLatencyStats, BurstPercentileBaseline
 from gnd.models.diagnostic_run import DiagnosticRun
+from gnd.models.historical_baseline import HistoricalBaseline, TimeSlotBaseline
+from gnd.models.network_score import NetworkScoreBreakdown
 from gnd.models.pre_match_correlation import PreMatchCorrelationReport
 from gnd.models.speed_test import SpeedTestComparisonResult
 from gnd.models.warp_comparison import WarpComparisonResult
@@ -64,7 +67,6 @@ from gnd.ui.sections import (
     CurrentStatusSection,
     HistoricalComparisonSection,
     NetworkTestsSection,
-    RecommendationsSection,
     RouteAnalysisSection,
 )
 from gnd.ui.speed_test_comparison_controller import SpeedTestComparisonController
@@ -278,6 +280,15 @@ class MainWindow:
         # Fase 12b.1: el botón "Export Markdown" se habilita solo cuando hay
         # un run reciente disponible. None hasta el primer run exitoso.
         self._last_run: DiagnosticRun | None = None
+        # Contexto del ultimo run para el export (mismos caches que lee
+        # _apply_run): baselines/franja/burst/desglose de score. Sin esto
+        # el .md pierde la referencia historica que el destinatario
+        # necesita para interpretar los numeros sin GND.
+        self._last_baselines: dict[str, HistoricalBaseline] = {}
+        self._last_time_slot_baselines: dict[str, TimeSlotBaseline] = {}
+        self._last_burst_stats: BurstLatencyStats | None = None
+        self._last_burst_baseline: BurstPercentileBaseline | None = None
+        self._last_score_breakdown: NetworkScoreBreakdown | None = None
         # Fase 12b.2: notifier de escritorio inyectado ( composition_root
         # pasa ``PlyerDesktopNotifier`` en prod; tests pasan
         # ``FakeDesktopNotifier``). ``None`` = feature desactivada —
@@ -516,8 +527,6 @@ class MainWindow:
         self._notebook.add(self._sec_route, text="Route Analysis")
         self._sec_hist = HistoricalComparisonSection(self._notebook)
         self._notebook.add(self._sec_hist, text="Historical Comparison")
-        self._sec_rec = RecommendationsSection(self._notebook)
-        self._notebook.add(self._sec_rec, text="Recommendations")
         self._sec_charts = ChartsSection(self._notebook)
         self._notebook.add(self._sec_charts, text="Charts")
         self._sec_warp = WarpComparisonSection(self._notebook)
@@ -537,7 +546,6 @@ class MainWindow:
             self._sec_tests,
             self._sec_route,
             self._sec_hist,
-            self._sec_rec,
             self._sec_warp,
             self._sec_speed_test,
             self._sec_bufferbloat,
@@ -859,11 +867,37 @@ class MainWindow:
         # R4: burst del run (report-only), mismo cache sin DB.
         burst_stats = getattr(self._use_case, "last_burst_stats", None)
         burst_baseline = getattr(self._use_case, "last_burst_baseline", None)
+        score_breakdown = getattr(self._use_case, "last_score_breakdown", None)
+
+        # Snapshot para el export: viaja con el run, sin re-consultar DB.
+        self._last_baselines = {
+            k: v for k, v in baselines.items() if isinstance(v, HistoricalBaseline)
+        }
+        self._last_time_slot_baselines = {
+            k: v
+            for k, v in time_slot_baselines.items()
+            if isinstance(v, TimeSlotBaseline)
+        }
+        self._last_burst_stats = (
+            burst_stats if isinstance(burst_stats, BurstLatencyStats) else None
+        )
+        self._last_burst_baseline = (
+            burst_baseline
+            if isinstance(burst_baseline, BurstPercentileBaseline)
+            else None
+        )
+        self._last_score_breakdown = (
+            score_breakdown
+            if isinstance(score_breakdown, NetworkScoreBreakdown)
+            else None
+        )
 
         current_state = {
             "recommendation": run.recommendation,
             "started_at": run.started_at,
             "finished_at": run.finished_at,
+            "probes": run.probes,
+            "traceroutes": run.traceroutes,
         }
         tests_state = {"probes": run.probes}
         route_state = {"traceroutes": run.traceroutes}
@@ -874,16 +908,10 @@ class MainWindow:
             "burst_baseline": burst_baseline,
             "probes": run.probes,
         }
-        rec_state = {
-            "recommendation": run.recommendation,
-            "probes": run.probes,
-        }
-
         self._sec_current.update_state(current_state)
         self._sec_tests.update_state(tests_state)
         self._sec_route.update_state(route_state)
         self._sec_hist.update_state(hist_state)
-        self._sec_rec.update_state(rec_state)
 
         # Charts: auto-refresh para que los nuevos datos del run aparezcan
         # en los gráficos sin que el usuario tenga que tocar "Refresh".
@@ -1026,7 +1054,14 @@ class MainWindow:
             extra={"event": "export.start", "path": str(path)},
         )
         try:
-            content = render_run_to_markdown(run)
+            content = render_run_to_markdown(
+                run,
+                baselines=self._last_baselines or None,
+                time_slot_baselines=self._last_time_slot_baselines or None,
+                burst_stats=self._last_burst_stats,
+                burst_baseline=self._last_burst_baseline,
+                score_breakdown=self._last_score_breakdown,
+            )
             path.write_text(content, encoding="utf-8")
         except OSError as exc:
             logger.exception(

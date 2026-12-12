@@ -19,11 +19,6 @@ desviacion estandar de los RTTs que respondieron. Si hay una sola
 muestra, jitter=0.0 (no hay variabilidad medible). Si hay 0 muestras,
 como todo hop_stats tiene al menos 1 muestra total (invariante del
 modelo), success_count==0 -> best/worst/avg=None, jitter=0.0.
-
-`format_anomalies_text`: generacion determinista de resumen textual de
-anomalias por hop. REGLA FIJA (2026-07-25): cualquier hop con perdida
-parcial (respondio + descarto) aparece en el output sin importar `n`.
-Ver docstring de la funcion para el porque.
 """
 
 from __future__ import annotations
@@ -111,84 +106,6 @@ def aggregate_hops(samples: Iterable[MonitoringSample]) -> list[HopStats]:
         )
 
     return result
-
-
-def format_anomalies_text(hop_stats: list[HopStats]) -> str:
-    """Genera un resumen textual determinista de anomalias por hop.
-
-    REGLA FIJA (decision 2026-07-25 con Santiago): cualquier hop
-    intermedio con ``loss_pct > 0`` Y que respondio al menos una vez
-    (``success_count > 0``) aparece EXPLICITAMENTE en el output,
-    sin importar ``n``. Nunca omitir perdida real de los resumenes.
-
-    Razon: el LLM que genera los resumenes de chat tiende a omitir
-    hops con pocos samples (n=2, n=12) por considerarlo "ruido".
-    Eso es una decision de presentacion que debe vivir en codigo
-    determinista, no librada al criterio del modelo. Esta funcion
-    garantiza que la perdida sea VISIBLE en el textual output que
-    luego el LLM (o un humano) consume.
-
-    Adicionalmente reporta:
-    - Hops con jitter alto (> jitter_warning_ms, default 20ms) que
-      respondieron, sin importar n.
-    - Hops con perdida total (loss_pct=100), etiquetados como
-      "no respondio" (no son anomalia probada, son ausencia de dato).
-
-    Args:
-        hop_stats: lista de HopStats de una MonitoringSession.
-
-    Returns:
-        Texto multi-linea. Si no hay anomalias, devuelve una linea
-        indicando "sin anomalias observadas". Nunca devuelve cadena
-        vacia (caller puede imprimir directo).
-    """
-    lines: list[str] = []
-
-    # Anomalias confirmadas: hop respondio pero perdio paquetes.
-    # Esta categoria es la que NUNCA se omite (regla fija).
-    partial_loss = [
-        hs for hs in hop_stats if hs.loss_pct > 0.0 and hs.success_count > 0
-    ]
-    if partial_loss:
-        lines.append(" hops con perdida parcial (respondio + descarto):")
-        for hs in partial_loss:
-            ip = hs.ip or "?"
-            lines.append(
-                f"   hop {hs.hop_number:2d} ip={ip:15s} "
-                f"loss={hs.loss_pct:5.1f}% (samples={hs.samples} "
-                f"success={hs.success_count})"
-            )
-
-    # Hops que nunca respondieron (loss 100): reportar como ausencia
-    # de dato, no como fallo confirmado (puede ser ICMP deprioritized).
-    no_response = [
-        hs for hs in hop_stats if hs.loss_pct >= 100.0 and hs.success_count == 0
-    ]
-    if no_response:
-        lines.append(" hops sin respuesta (no aporta dato de latencia):")
-        for hs in no_response:
-            lines.append(f"   hop {hs.hop_number:2d} (samples={hs.samples})")
-
-    # Jitter alto en hops que respondieron (samples >= 2 para que
-    # jitter sea distinto de 0). Umbral default 20ms (TECHNICAL_SPEC §5).
-    jitter_warning_ms = 20.0
-    high_jitter = [
-        hs
-        for hs in hop_stats
-        if hs.success_count > 1 and hs.jitter_ms > jitter_warning_ms
-    ]
-    if high_jitter:
-        lines.append(f" hops con jitter alto (>{jitter_warning_ms:.0f}ms):")
-        for hs in high_jitter:
-            ip = hs.ip or "?"
-            lines.append(
-                f"   hop {hs.hop_number:2d} ip={ip:15s} "
-                f"jitter={hs.jitter_ms:6.2f}ms"
-            )
-
-    if not lines:
-        return " sin anomalias observadas en hops intermedios."
-    return "\n".join(lines)
 
 
 def fill_ip_hostname_mode(

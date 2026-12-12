@@ -399,6 +399,23 @@ sección de traceroutes (hops por provider + culprit), secciones opcionales
 (DNS si `dns_results` no vacío, interfaz de red si `interface_snapshot` no
 None, game server activo si `active_game_server` no None).
 
+> **Rediseño del export (2026-12-11):** el `.md` pasó a ser un reporte
+> compartible, pensable para leerse sin GND y sin mandar al destinatario
+> el contexto de otras pruebas (partida en vivo, WARP, speed test,
+> bufferbloat quedan fuera, con nota de alcance explícita). Contiene:
+> resumen ejecutivo con la peor evidencia, veredicto humano + desglose
+> del score por componente (`NetworkScoreBreakdown`), probes por
+> provider/familia, comparación contra el baseline histórico propio
+> (R1) y por franja (R3) y burst/percentiles (R4) cuando el caller pasa
+> ese contexto (cachés `last_*` del caso de uso vía `MainWindow`), forma
+> de cada ruta (RTT por hop, culprit y salto máximo, sin IP/hostname),
+> DNS e interfaz agregados sin identificadores, servidor de partida sin
+> dirección (protocolo/precisión/región/proceso) y glosario mínimo.
+> **Privacidad por diseño:** no se exportan IPs, hostnames, SSID ni
+> nombre de interfaz, ni texto de error libre. Las secciones históricas
+> se omiten si no hay contexto (p. ej. reportes periódicos sobre runs
+> viejos reconstruidos desde DB).
+
 **Implementación:**
 - Paquete nuevo `src/gnd/export/`. No toca `RunFullDiagnostics` ni los
   Protocol existentes — Export es presentation puro sobre `DiagnosticRun`

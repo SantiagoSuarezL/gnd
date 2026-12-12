@@ -65,7 +65,7 @@ Jugador competitivo individual (Santiago), técnicamente capaz, que quiere enten
 - Monitoreo continuo de ruta (estilo WinMTR) con almacenamiento de resultados.
 - Base de datos histórica (SQLite) con todos los campos definidos en TECHNICAL_SPEC.md.
 - Motor de recomendación basado en reglas (ver sección de reglas en TECHNICAL_SPEC.md).
-- UI oscura, mínima, con las 5 secciones: Current Status, Network Tests, Route Analysis, Historical Comparison, Recommendations.
+- UI oscura, mínima, con las secciones: Current Status (fusiona la antigua Recommendations: veredicto + explicación + anomalías consolidadas), Network Tests, Route Analysis, Historical Comparison.
 - Manejo de errores robusto: ICMP bloqueado, host inalcanzable, timeouts — nunca debe verse como "excepción no controlada".
 - Logging estructurado de cada ejecución.
 - Configuración vía archivo de settings (targets, ping count, timeouts, thresholds, dark mode, path de DB).

@@ -1,7 +1,8 @@
 """Section widgets para la MainWindow — una subclase por seccion del PRD.
 
-PRD §7: UI oscura con 5 secciones: Current Status, Network Tests,
-Route Analysis, Historical Comparison, Recommendations.
+PRD §7: UI oscura con secciones: Current Status (fusiona la antigua
+Recommendations: veredicto + explicación + anomalías consolidadas),
+Network Tests, Route Analysis, Historical Comparison.
 
 Cada seccion es un ttk.Frame autónomo que expone `update_state(state)`
 donde `state` es un dict estructurado que el controller le pasa via la
@@ -9,9 +10,9 @@ MainWindow. Las secciones NO conocen el caso de uso ni los adaptadores —
 solo consumen los modelos de dominio (DiagnosticRun, ProbeResult, etc.).
 
 Regla fija (2026-07-25): toda anomalia REAL (packet loss, jitter alto,
-hop degradado) debe ser VISIBLE en la UI. Las secciones usan
-`format_anomalies_text` del aggregator y `_format_probe_anomalies`
-definido acá para garantizar esto determinísticamente.
+hop degradado) debe ser VISIBLE en la UI. Current Status consolida
+`_format_probe_anomalies` y los hops culpables de los traceroutes del
+run (`_format_traceroute_anomalies`) para garantizarlo deterministicamente.
 """
 
 from __future__ import annotations
@@ -26,7 +27,6 @@ from gnd.models.historical_baseline import TimeSlotBaseline
 from gnd.models.probe_result import ProbeOutcomeKind, ProbeResult
 from gnd.models.recommendation import Recommendation, format_responsible_component
 from gnd.models.traceroute import TracerouteResult
-from gnd.monitoring.aggregator import format_anomalies_text
 from gnd.ui.theme import ACCENT, BG_ALT, BORDER, FG, FONT_MONO, VERDICT_COLORS
 
 # ---------------------------------------------------------------------------
@@ -94,6 +94,42 @@ def _format_probe_anomalies(probes: list[ProbeResult]) -> str:
     if not lines:
         return " sin anomalias en probes."
     return "\n".join(lines)
+
+
+def _format_traceroute_anomalies(traceroutes: list[TracerouteResult]) -> list[str]:
+    """Lineas del hop culpable de cada traceroute del run (si lo hay).
+
+    Reemplaza la rama ``hop_stats`` de la antigua Recommendations, que
+    nunca recibia datos de ``_apply_run``: el hop culpable real ya viene
+    en ``TracerouteResult.culprit_hop_index`` de la corrida.
+    """
+    lines: list[str] = []
+    for tr in traceroutes or []:
+        idx = tr.culprit_hop_index
+        if idx is None or not (0 <= idx < len(tr.hops)):
+            continue
+        hop = tr.hops[idx]
+        rtt = f"{hop.rtt_ms:.1f}ms" if hop.rtt_ms is not None else "sin RTT"
+        jump = ""
+        if hop.rtt_ms is not None:
+            prev = next(
+                (
+                    h
+                    for h in reversed(tr.hops[:idx])
+                    if h.responded and h.rtt_ms is not None
+                ),
+                None,
+            )
+            if prev is not None and prev.rtt_ms is not None:
+                jump = (
+                    f", salto {hop.rtt_ms - prev.rtt_ms:+.1f}ms"
+                    f" vs hop #{prev.hop_number}"
+                )
+        lines.append(
+            f" {tr.target_provider}: hop culpable #{hop.hop_number}"
+            f" (RTT {rtt}{jump})"
+        )
+    return lines
 
 
 # ---------------------------------------------------------------------------
@@ -178,25 +214,31 @@ class SectionFrame(ttk.Frame):
 
 
 class CurrentStatusSection(SectionFrame):
-    """Seccion 1: veredicto + score + responsible component.
+    """Seccion 1: veredicto + score + responsible + anomalias consolidadas.
 
-    State esperado: dict con 'recommendation' (Recommendation) y opcionalmente
-    'started_at' y 'finished_at'.
+    Fusiona la antigua Recommendations (2026-12-11): ambas renderizaban
+    el mismo ``Recommendation``; esta seccion absorbe su bloque de
+    anomalias de probes y el hop culpable de los traceroutes del run.
+
+    State esperado: dict con 'recommendation' (Recommendation) y
+    opcionalmente 'started_at', 'finished_at', 'probes' y 'traceroutes'.
     """
 
     def __init__(self, master: tk.Misc) -> None:
         super().__init__(master, "Estado actual")
 
     def update_state(self, state: Any) -> None:
-        if not state or "recommendation" not in state:
+        rec = state.get("recommendation") if state else None
+        if rec is None:
             self._set_body_text(" Ejecute un diagnóstico para ver el estado.")
             return
-        rec: Recommendation = state["recommendation"]
         lines: list[str] = []
         lines.append(
             _VERDICT_LABELS.get(rec.verdict, f"● {rec.verdict}")
             + f"   (score: {rec.score}/100)"
         )
+        if rec.headline and rec.headline.strip():
+            lines.append(f" {rec.headline.strip()}")
         lines.append("")
         if "started_at" in state and "finished_at" in state:
             started = state["started_at"]
@@ -213,6 +255,16 @@ class CurrentStatusSection(SectionFrame):
         lines.append(" Explicación:")
         for line in rec.explanation:
             lines.append(f"  - {line}")
+        probes = state.get("probes")
+        if probes:
+            lines.append("")
+            lines.append(" Anomalías detectadas (probes):")
+            lines.append(_format_probe_anomalies(probes))
+        route_anomalies = _format_traceroute_anomalies(state.get("traceroutes") or [])
+        if route_anomalies:
+            lines.append("")
+            lines.append(" Anomalías detectadas (rutas):")
+            lines.extend(route_anomalies)
         self._set_body_text("\n".join(lines))
         self._color_first_line(rec.verdict)
 
@@ -431,46 +483,3 @@ class HistoricalComparisonSection(SectionFrame):
                     f"baseline={b.avg_ms:6.1f}ms{flag}"
                 )
         self._set_body_text("\n".join(lines))
-
-
-class RecommendationsSection(SectionFrame):
-    """Seccion 5: recomendacion final + anomalias consolidadas.
-
-    Esta es la seccion que mas peso tiene para el usuario (PRD §6.1:
-    decision jugar/esperar en <15s). Muestra el veredicto y consolida
-    las anomalias de probes y de hops intermedios para que el usuario
-    vea TODO lo detectado, no solo el veredicto (regla fija 2026-07-25).
-    """
-
-    def __init__(self, master: tk.Misc) -> None:
-        super().__init__(master, "Recommendations")
-
-    def update_state(self, state: Any) -> None:
-        if not state or "recommendation" not in state:
-            self._set_body_text(
-                " Ejecute un diagnóstico para recibir una recomendación."
-            )
-            return
-        rec: Recommendation = state["recommendation"]
-        lines: list[str] = []
-        lines.append(_VERDICT_LABELS.get(rec.verdict, rec.verdict))
-        lines.append(f" Score de red: {rec.score}/100")
-        lines.append(f" Componente responsable: {_fmt_responsible(rec)}")
-        lines.append("")
-        lines.append(" Razonamiento del motor:")
-        for line in rec.explanation:
-            lines.append(f"  - {line}")
-        # Consolidar anomalias de probes si estan presentes
-        probes = state.get("probes")
-        if probes:
-            lines.append("")
-            lines.append(" Anomalías detectadas (probes):")
-            lines.append(_format_probe_anomalies(probes))
-        # Anomalias de hops si hay traceroutes con hop_stats
-        monitoring_hops = state.get("hop_stats")
-        if monitoring_hops:
-            lines.append("")
-            lines.append(" Anomalías detectadas (hops intermedios):")
-            lines.append(format_anomalies_text(monitoring_hops))
-        self._set_body_text("\n".join(lines))
-        self._color_first_line(rec.verdict)

@@ -19,7 +19,7 @@ from gnd.analysis.baseline import (
     compute_time_slot_baseline,
 )
 from gnd.analysis.burst import BURST_MIN_SAMPLES, compute_burst_stats
-from gnd.analysis.score import compute_network_score
+from gnd.analysis.score import compute_network_score_breakdown
 from gnd.domain.ports.connection_inspector import ConnectionInspector
 from gnd.domain.ports.database import DatabaseConnectionFactory
 from gnd.domain.ports.diagnostics_repository import DiagnosticsRepository
@@ -42,6 +42,7 @@ from gnd.models.historical_baseline import (
     TimeSlotBaseline,
 )
 from gnd.models.network_interface import NetworkInterfaceSnapshot
+from gnd.models.network_score import NetworkScoreBreakdown
 from gnd.models.probe_result import ProbeOutcomeKind, ProbeResult
 from gnd.models.traceroute import TracerouteHop, TracerouteResult
 from gnd.recommendations.engine import evaluate_recommendation
@@ -274,6 +275,9 @@ class RunFullDiagnostics:
         # corrió (apagado o sin internacional IPv4 configurado).
         self.last_burst_stats: BurstLatencyStats | None = None
         self.last_burst_baseline: BurstPercentileBaseline | None = None
+        # Desglose del score de la ultima corrida (mismo ciclo de vida):
+        # el export lo muestra para que un tercero audite el total sin GND.
+        self.last_score_breakdown: NetworkScoreBreakdown | None = None
 
     def execute(
         self,
@@ -797,8 +801,11 @@ class RunFullDiagnostics:
         )
 
         # Completar el score (el engine devuelve 0 como placeholder; el
-        # score real viene de analysis/score.py).
-        score = compute_network_score(probes, baselines)
+        # score real viene de analysis/score.py). Se cachea el desglose
+        # junto con el total (misma fuente, sin recomputar en la UI).
+        score_breakdown = compute_network_score_breakdown(probes, baselines)
+        self.last_score_breakdown = score_breakdown
+        score = score_breakdown.total_score
         from dataclasses import replace
 
         recommendation = replace(recommendation, score=score)

@@ -227,13 +227,15 @@ Score ponderado, no una fórmula mágica única:
 
 | Componente | Peso |
 |---|---|
-| Latencia Riot game server vs baseline | 35% |
+| Latencia Riot vs baseline (game server; en pre-partida, proxy `riot_international`) | 35% |
 | Packet loss (cualquier provider) | 25% |
 | Jitter | 20% |
 | Salud de Internet general (Google/Cloudflare/Quad9) | 15% |
 | Estabilidad de ruta local (gateway) | 5% |
 
 Cada componente se normaliza a 0–100 antes de ponderar. Documentar la fórmula exacta de normalización en el código, no solo en este doc (ver `ENGINEERING_PRINCIPLES.md` — todo número debe ser trazable a una razón).
+
+**Fallback del componente Riot en pre-partida (2026-12-11):** si no hay medición usable del game server, el componente usa `riot_international` (endpoint efectivo IPv4 primero) contra **su** baseline — el mismo criterio de selección de las Reglas 4/5. Sin este fallback, el 35% se redistribuía siempre antes de una partida e inflaba el peso de los demás componentes. El desglose (`NetworkScoreBreakdown.detail`) registra qué fuente se usó. `riot_cdn_local` nunca actúa como proxy.
 
 ---
 
