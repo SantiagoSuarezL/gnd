@@ -11,21 +11,24 @@
 >   sonido) + resumen persistido + indicador en UI.
 > - **Fase 16** (futuro): correlación con recursos locales, overlay, predicción.
 >
-> **Última sesión (2026-12-09):** **R5 implementado y cerrado** — bufferbloat
-> bajo carga controlada experimental y separado del run normal: puerto
-> `LoadGenerator` con `OoklaLoadGenerator` concurrente, reposo → batches
-> bajo carga hasta el fin real de ookla (merge de RTTs) → recuperación,
-> gateway + `riot_international` IPv4, grado provisorio por delta avg.
-> Pestaña "Bufferbloat" report-only; sin DB/score/motor. Verificación:
-> **1230 unit + 17 integration**, ruff+black+vulture limpios, validación
-> in-vivo con la app real (2 corridas del usuario: la 1ª destapó un bug de
-> ventana de medición — batch fijo de 10 s no cubría ookla ~30 s y la
-> recuperación salió contaminada — corregido muestreando hasta el fin
-> real; la 2ª dio ALTO aguas arriba: +130 ms avg bajo carga saturada,
-> gateway plano, recuperación saneada). Ver `session_log.md`. Sesión
-> previa R4 en `session_log_archive.md`.
+> **Última sesión (2026-12-11):** **Fusión de pestañas + rediseño del
+> Export Markdown** — Current Status absorbe Recommendations (headline,
+> anomalías de probes y hop culpable del run; `format_anomalies_text`
+> eliminada por muerta) y el export pasa a reporte compartible
+> privacidad-first: sin IPs/SSID/hostnames, con resumen ejecutivo,
+> desglose de score auditable (VO `NetworkScoreBreakdown`), histórico/
+> franja/burst desde los caches `last_*`, rutas sin direcciones y nota
+> de alcance de una sola corrida. Un amigo analizó un `.md` real y sus
+> 4 observaciones se verificaron y corrigieron (fallback proxy
+> `riot_international` del componente Riot en pre-partida espejando la
+> Regla 5, `—` vs `0.0 ms` en franja sin muestras, signo en deltas,
+> dedup Resumen/Veredicto). Sin cambio de schema. Verificación:
+> **1241 unit + 17 integration**, ruff+black+vulture limpios; fusión
+> confirmada por el usuario en la app y `.md` real analizado por el
+> amigo (pendiente re-export post-fixes). Ver `session_log.md`. Sesión
+> previa R5 en `session_log_archive.md`.
 >
-> **Fases 1-15 completadas + R1 + R2 + R3 + R4 + R5.** Próximo trabajo:
+> **Fases 1-15 completadas + R1 + R2 + R3 + R4 + R5 + rediseño UI/export (2026-12-11).** Próximo trabajo:
 > **Fase 16** (correlación con recursos locales,
 > overlay always-on-top, predicción pre-partida). Observación abierta:
 > ponderación DNS genéricos bajo VPN. TECHNICAL_SPEC §2.2 v2 pendiente (doc).
@@ -95,6 +98,7 @@
   - [x] **R3** Baseline por franja horaria (report-only, sin uso en score/motor) — **IMPLEMENTADO Y CERRADO (2026-12-09)**. Ventana pico configurable `config.thresholds.baseline_peak_start/end` (default 19:00–22:30, `[start, end)`, cruza medianoche), mínimos `baseline_time_slot_min_samples` (10) y `baseline_time_slot_min_days` (5, días distintos) con fallback al global (`--` + fuente `global (fallback)`, n/días reales visibles); `compute_time_slot_baseline` con alias legacy R1 y solo `SUCCESS`; global y franja anclados a `started_at`. Bloque "Baseline por franja" en Historical Comparison (todos los providers) vía `last_time_slot_baselines`. **1173 unit + 17 integration**, ruff+black+vulture limpios (whitelist sin cambios), flujo real e2e con DB sembrada OK. Commits + push al cierre. Ver `session_log.md` (Regla R3.1).
   - [x] **R4** Burst probe + p95/max solo para internacional (prototipo opt-in) — **IMPLEMENTADO Y CERRADO (2026-12-09)**. `config.probes.burst_enabled=False`/`burst_count=30`: el probe `riot_international` IPv4 efectivo reemplaza su count en el pool paralelo (sin probe extra ni provider nuevo; limitación Windows ~1 s entre pings ⇒ ~30 s, por eso opt-in). `LatencyStats.rtt_ms` (`compare=False`, validado contra agregados; la DB persiste solo agregados, sin cambio de schema) plomado por `RealPingRunner`; `analysis/burst.compute_burst_stats` p95 nearest-rank solo con RTTs plomados y n≥10 (ausente ≠ 0); `compute_burst_percentile_baseline` solo desde corridas burst SUCCESS IPv4 (`samples >= burst_count//2`), alias legacy R1, utilizable con n≥3 corridas. Bloque "Burst internacional" en Historical Comparison vía `last_burst_*`; sin tocar score/motor/veredicto. **1188 unit + 17 integration**, ruff+black+vulture limpios (whitelist sin cambios), validación in-vivo OK (4 corridas reales; el usuario deja el burst activo en su config local). Commits + push al cierre. Ver `session_log.md` (Regla R4.1).
   - [x] **R5** Bufferbloat bajo carga controlada (experimental, opt-in separado) — **IMPLEMENTADO Y CERRADO (2026-12-09)**. Caso de uso separado del run normal (`BufferbloatUseCase`): reposo → carga → recuperación, ping a gateway y a `riot_international` IPv4 efectivo (R1.2, nunca CDN) paralelizados por fase; la carga es ookla concurrente vía puerto nuevo `LoadGenerator`/`OoklaLoadGenerator` (thread + `finish()` con join; throughput reportado como evidencia de saturación real, sin el falso negativo de una tasa fija baja). La fase bajo carga se muestrea en batches hasta el fin real de la carga y se mergea (`merge_phase_probes`) — corrección del bug in-vivo de la 1ª corrida (ventana fija de 10 s no cubría ookla ~30 s y contaminaba la recuperación, Regla R5.1). Grado provisorio por delta avg carga−reposo (config `[bufferbloat]`, default moderado ≥10 / alto ≥30 ms; `sin_datos` si la carga falla o falta ookla), pestaña "Bufferbloat" on-demand (`enabled=false` default). Sin persistencia, sin schema, sin tocar score/motor/veredicto. **1230 unit + 17 integration**, ruff+black+vulture limpios, validación in-vivo OK (2ª corrida: ALTO, intl +130.2 ms avg / +496 p95 bajo carga 489/58 Mbps, gateway delta 0.0 → buffer aguas arriba modem/ISP; ver observations). Commits + push al cierre. Ver `session_log.md` (Regla R5.1).
+- [x] **Rediseño UI/export (2026-12-11)** — **IMPLEMENTADO Y CERRADO**. Fusión Current Status/Recommendations (una sola pestaña de veredicto con headline, anomalías de probes y hop culpable; `format_anomalies_text` eliminada por muerta) + Export Markdown privacidad-first compartible sin GND: resumen ejecutivo sin duplicar en Veredicto, desglose de score (`NetworkScoreBreakdown` + `compute_network_score_breakdown`, cache `last_score_breakdown`), histórico/franja/burst desde caches `last_*`, rutas sin IP/hostname, DNS/interfaz agregados sin SSID ni direcciones, game server sin dirección, glosario y alcance explícito de una corrida. Fixes por feedback de un `.md` real (4/4): fallback proxy `riot_international` del componente Riot en pre-partida (espeja Regla 5, fuente en `detail`, spec §4.2), `—` en vez de `0.0 ms` sin muestras, signo `:+.1f` en deltas, dedup Resumen/Veredicto. **1241 unit + 17 integration**, ruff+black+vulture limpios. Pendiente menor: re-export real post-fixes validado por el usuario/amigo.
 - [ ] **Fase 16** — (Futuro) Correlación con recursos locales, overlay always-on-top, predicción pre-partida. Tecnologías opcionales: `pynvml`, `pywin32`, `icmplib`. Opción B (RTT in-game) **ya resuelta vía logs del cliente**; la vía Npcap/ENet queda como fallback teórico sin ventaja práctica.
 
 ---

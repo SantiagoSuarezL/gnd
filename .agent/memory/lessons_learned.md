@@ -7,7 +7,7 @@
 > en detalle completo. Si al cerrar una fase nueva quedan reglas de 3+ fases
 > atrás, las más viejas pasan verbatim a `lessons_learned_archive.md` y se
 > reemplazan por una línea en el índice de archivadas abajo.
-> Hoy: detalle activo = Fase 12b.4 (12b.4.1, 12b.4.2 flake, 12b.4.3 WARP restore, 12b.4.4, 12b.4.5) + Fase 12b.5 (12b.5.1) + Fase 13 (13.1) + Fase 14.0a (14.0a.1 DNS regional) + R1 (R1.1 alias legacy genérico, R1.2 selección por provider/familia) + R2 (R2.1 pareo por finished_at con margen de lectura, R2.2 Pearson con guardas n≥3) + R3 (R3.1 ventana por franja `[start, end)` con mínimos y fallback explícito) + R4 (R4.1 percentiles de cola: plumbing individual sin romper igualdad/persistencia + baseline solo desde agregados burst) + R5 (R5.1 ventana de carga completa: muestrear hasta el fin real del proceso, no una ventana fija).
+> Hoy: detalle activo = Fase 12b.4 (12b.4.1, 12b.4.2 flake, 12b.4.3 WARP restore, 12b.4.4, 12b.4.5) + Fase 12b.5 (12b.5.1) + Fase 13 (13.1) + Fase 14.0a (14.0a.1 DNS regional) + R1 (R1.1 alias legacy genérico, R1.2 selección por provider/familia) + R2 (R2.1 pareo por finished_at con margen de lectura, R2.2 Pearson con guardas n≥3) + R3 (R3.1 ventana por franja `[start, end)` con mínimos y fallback explícito) + R4 (R4.1 percentiles de cola: plumbing individual sin romper igualdad/persistencia + baseline solo desde agregados burst) + R5 (R5.1 ventana de carga completa: muestrear hasta el fin real del proceso, no una ventana fija) + EXP/SCORE 2026-12-11 (EXP.1 privacidad en superficies compartibles: redactar en presentación; SCORE.1 fallback proxy del score espejando las reglas y declarando la fuente).
 
 ## Índice de reglas archivadas (Fases 1-9, 12b.1-12b.2, 12b.3)
 
@@ -582,4 +582,24 @@ Ausente ≠ señal también al segmentar (extiende R2.2).*
 **Decisión:** la fase bajo carga muestrea en batches cortos (samples//2) en loop mientras el handle de carga siga activo, y mergea todos los batches en una sola fase (`merge_phase_probes`: RTTs concatenados con recálculo exacto o ponderado por muestras). `finish()` (join) sigue separando carga de recuperación. La única contaminación residual posible es el último batch iniciado antes del fin (≤1 batch de cola drenando), y se avisa en la explicación. 2ª corrida: n=35 bajo carga, recuperación saneada (80.1 ms) — la anomalía desapareció y apareció la señal real (ALTO, +130 ms aguas arriba).
 
 **Regla de Oro:** *Toda medición por fases sobre un proceso externo de duración variable (carga, túnel, transferencia) debe muestrear su fase central hasta el **fin real** del proceso — poll de estado con join, nunca una ventana fija derivada de la duración típica. Una ventana asumida que queda corta no degrada en silencio: traslada la cola del proceso a la fase siguiente y la falsea (una "recuperación" que en realidad es cola drenando). Muestrear en batches cortos hasta el fin y mergear preservando las muestras individuales mantiene la fase comparable aunque el proceso dure el doble o la mitad de lo previsto. Extiende la Regla 12b.4.4 (los subprocess async se confirman por poll, no por sleep fijo) de la confirmación de estado a la ventana de medición misma.*
+
+---
+
+## Regla de Oro EXP.1 [Superficies compartibles: redactar en la capa de presentación, no confiar en que el modelo "ya trae solo lo importante"]
+
+**Problema (rediseño export 2026-12-11):** el Export Markdown heredado volcaba el `DiagnosticRun` casi completo (IPs de probes/hops, hostnames, SSID, IP/puerto del game server). Esos campos son correctos para la UI propia y para la DB, pero el `.md` está pensado para **compartirse** (enviárselo a un amigo para que analice la red sin GND): ahí cada identificador es exposición innecesaria y, peor, el destinatario no tiene el contexto para interpretar direcciones crudas.
+
+**Decisión:** redacción en el renderer, no en el modelo: el export **no lee** los campos sensibles (`target_ip`, ip/hostname de hops, `resolved_ip`/hostname/texto de error de DNS, SSID, nombre de interfaz, ip/puerto/`detected_via` del game server) y en su lugar publica agregados interpretables sin GND — latencias por provider, baseline propio con n, forma de la ruta (RTT y Δ por hop, culpable marcado), conteos DNS, tipo de conexión y señal, precisión/región del servidor. Blindado con tests de ausencia por substring sobre el render **y** sobre el archivo escrito por el handler real. Alcance explícito en el reporte: una corrida aislada, sin mezclar otras pruebas (cada una necesita su contexto).
+
+**Regla de Oro:** *Toda superficie pensada para salir de la máquina del usuario (export, reporte compartible, adjunto) debe redactar identificadores en su capa de presentación, aunque el modelo los tenga completos para la UI/DB: publicar agregados con significado (provider, baseline, saltos) en vez de direcciones crudas, y blindarlo con tests que asertan la **ausencia** de los valores sensibles en el artefacto final. "El modelo ya lo trae" no es criterio de publicación; el criterio es qué necesita un tercero sin la app para analizar el problema.*
+
+---
+
+## Regla de Oro SCORE.1 [El fallback proxy del score debe espejar la selección de las reglas y declarar su fuente]
+
+**Problema (feedback externo sobre un `.md` real, 2026-12-11):** el componente Riot del Network Score (35%) medía solo `riot_game_server`. En pre-partida ese probe no existe, así que el 35% se redistribuía **siempre** e inflaba los demás componentes (salud de Internet al 23.1%): un score pre-partida sistemáticamente distinto del in-game por un artefacto de ponderación, no por la red. Las Reglas 4/5 del motor ya resolvían este caso con el proxy `riot_international`, pero el score no.
+
+**Decisión:** el componente usa game server si hay medición usable; si no, `riot_international` efectivo (IPv4 preferido, R1.2; `riot_cdn_local` nunca proxy) contra **su** baseline — espejando la selección de la Regla 5. La fuente se registra en `NetworkScoreBreakdown.detail` y se imprime en el desglose del export. Costo aceptado y documentado: los scores pre-partida nuevos no son comparables 1:1 con los persistidos viejos (no se recalculan).
+
+**Regla de Oro:** *Cuando el mismo concepto se mide por fuentes distintas según el modo (game server real vs proxy público), todas las capas que lo consumen (reglas, score, export) deben usar la **misma** selección de fuente y **declararla** junto al número. Si una capa excluye el componente y otra lo sustituye, la redistribución de pesos convierte una ausencia de modo en un sesgo sistemático. Ausente ≠ 0 (R2.2) sigue valiendo: sin ninguna fuente usable, el componente queda ausente y su peso se redistribuye declarado, no inventado.*
 
