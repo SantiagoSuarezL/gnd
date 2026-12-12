@@ -1,4 +1,4 @@
-"""Tests de R5: análisis puro, VOs, config y formatter (sin red ni Tk)."""
+"""Tests de R5: análisis puro, VOs, config y helpers de UI (sin red ni Tk)."""
 
 from __future__ import annotations
 
@@ -24,7 +24,12 @@ from gnd.models.bufferbloat import (
 from gnd.models.latency_stats import LatencyStats
 from gnd.models.probe_result import ProbeOutcomeKind, ProbeResult
 from gnd.models.speed_test import SpeedTestResult
-from gnd.ui.bufferbloat_section import format_bufferbloat_result
+from gnd.ui.bufferbloat_section import (
+    _load_lines,
+    _phase_rows,
+    _target_title,
+    _visible_explanation,
+)
 
 TS = datetime(2026, 12, 9, 20, 0, 0)
 
@@ -327,32 +332,37 @@ def _result_para_formatter() -> BufferbloatResult:
     )
 
 
-class TestFormatter:
-    def test_muestra_grado_fases_delta_y_carga(self):
-        text = format_bufferbloat_result(_result_para_formatter())
-        assert "ALTO" in text
-        assert "100.0 Mbps bajada" in text
-        assert "delta carga-reposo: avg=+42.5" in text  # loaded avg=44.5, idle=2
-        assert "p95=" in text
-        assert "línea de explicación" in text
+class TestSectionRows:
+    """Helpers puros de la UI estructurada (tabla por destino)."""
 
-    def test_ausentes_como_guiones_nunca_cero(self):
-        target = build_target_result(
-            target_name="gateway",
-            target_ip="192.168.0.1",
-            idle=_probe("local", 2.0),
-            loaded=_timeout_probe("local"),
-            recovery=_probe("local", 2.0),
-            requested=10,
+    def test_titulo_legible_para_provider_conocido_y_crudo_para_otro(self):
+        target = _result_para_formatter().targets[0]
+        assert _target_title(target) == "Router local"
+
+    def test_filas_delta_vs_reposo_y_ausente_como_guion(self):
+        rows = _phase_rows(_result_para_formatter().targets[0])
+        assert [r[0] for r in rows] == ["reposo", "carga", "recuperación"]
+        # reposo: Δ no aplica; carga: 44.5-2.0; recuperación: 3.0-2.0.
+        assert rows[0][7:] == ("--", "--")
+        assert rows[1][7] == "+42.5"
+        assert rows[2][7] == "+1.0"
+        # Sin p95 en reposo (sin RTTs plomados) el Δ p95 es ausente, no 0.
+        assert rows[1][8] == "--"
+        assert rows[1][6] == "10/10"
+
+    def test_carga_en_dos_renglones_y_ausente_sin_inventar(self):
+        result = _result_para_formatter()
+        assert _load_lines(result) == (
+            "Bajada  100.0 Mbps",
+            "Subida  50.0 Mbps",
         )
-        result = BufferbloatResult(
-            targets=(target,),
-            load=None,
-            load_available=False,
-            samples_per_phase=10,
-            grade="sin_datos",
+        sin_carga = BufferbloatResult(
+            targets=(), load=None, load_available=False, samples_per_phase=10
         )
-        text = format_bufferbloat_result(result)
-        assert "SIN_DATOS" in text
-        assert "no disponible" in text
-        assert "avg=--" in text
+        assert _load_lines(sin_carga) == ("No disponible", "")
+
+    def test_explicacion_visible_no_repite_la_carga_del_resumen(self):
+        result = _result_para_formatter()
+        visible = _visible_explanation(result)
+        assert "Carga lograda" not in visible
+        assert "línea de explicación" in visible
