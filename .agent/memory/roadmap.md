@@ -11,24 +11,19 @@
 >   sonido) + resumen persistido + indicador en UI.
 > - **Fase 16** (futuro): correlación con recursos locales, overlay, predicción.
 >
-> **Última sesión (2026-12-11):** **Fusión de pestañas + rediseño del
-> Export Markdown** — Current Status absorbe Recommendations (headline,
-> anomalías de probes y hop culpable del run; `format_anomalies_text`
-> eliminada por muerta) y el export pasa a reporte compartible
-> privacidad-first: sin IPs/SSID/hostnames, con resumen ejecutivo,
-> desglose de score auditable (VO `NetworkScoreBreakdown`), histórico/
-> franja/burst desde los caches `last_*`, rutas sin direcciones y nota
-> de alcance de una sola corrida. Un amigo analizó un `.md` real y sus
-> 4 observaciones se verificaron y corrigieron (fallback proxy
-> `riot_international` del componente Riot en pre-partida espejando la
-> Regla 5, `—` vs `0.0 ms` en franja sin muestras, signo en deltas,
-> dedup Resumen/Veredicto). Sin cambio de schema. Verificación:
-> **1241 unit + 17 integration**, ruff+black+vulture limpios; fusión
-> confirmada por el usuario en la app y `.md` real analizado por el
-> amigo (pendiente re-export post-fixes). Ver `session_log.md`. Sesión
-> previa R5 en `session_log_archive.md`.
+> **Última sesión (2026-12-11, 2ª):** **Rediseño UI/UX de la pestaña
+> Bufferbloat** — el volcado de texto sin tematizar pasa a panel de
+> resumen (grado coloreado con descriptor llano + carga lograda ookla),
+> una tabla por destino con columnas Δ vs reposo y fila de carga
+> resaltada, y bloque "Lectura" sin duplicar la carga. Formatter
+> textual eliminado por muerto (vulture, Regla 9.5) con tests nuevos
+> de helpers puros. Solo presentación: sin lógica/schema ni Fase 16.
+> Verificación: **1243 unit** (17 integration no re-corridos, sin
+> red/DB tocados), ruff+black+vulture limpios; render real revisado
+> con los datos del usuario (pendiente validación in-vivo en la app).
+> Ver `session_log.md`. Sesión previa (fusión/export) en archive.
 >
-> **Fases 1-15 completadas + R1 + R2 + R3 + R4 + R5 + rediseño UI/export (2026-12-11).** Próximo trabajo:
+> **Fases 1-15 completadas + R1 + R2 + R3 + R4 + R5 + rediseño UI/export + rediseño UI Bufferbloat (2026-12-11).** Próximo trabajo:
 > **Fase 16** (correlación con recursos locales,
 > overlay always-on-top, predicción pre-partida). Observación abierta:
 > ponderación DNS genéricos bajo VPN. TECHNICAL_SPEC §2.2 v2 pendiente (doc).

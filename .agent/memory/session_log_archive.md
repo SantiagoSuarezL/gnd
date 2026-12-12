@@ -949,3 +949,34 @@ verbatim pasó a `session_log_archive.md`.
 
 **Pendiente:** Fase 16 (correlación con recursos locales, overlay, predicción pre-partida). Commits de R5 + push a `origin/main` realizados al cierre de esta sesión. Commits de R4 + push a `origin/main` realizados al cierre de esta sesión.
 
+---
+
+### Sesión 2026-12-11 — Fusión Current Status/Recommendations + rediseño privacidad-first del Export Markdown (fixes por feedback externo)
+
+**Objetivo cumplido: fusionadas Current Status y Recommendations en una sola pestaña (decisión del usuario tras confirmar duplicación total: ambas renderizaban el mismo `Recommendation`; lo único propio de Recommendations era un bloque de anomalías ya duplicado en Network Tests y una rama `hop_stats` muerta que `_apply_run` nunca alimentaba) y rediseñado el Export Markdown como reporte compartible sin GND pero sin datos sensibles (SSID, IPs, hostnames, nombres de interfaz fuera; alcance = una corrida, sin mezclar partida/WARP/speed test/bufferbloat). El usuario compartió un `.md` real con un amigo, cuyo feedback (4 puntos) se verificó contra el código y se corrigió en la misma sesión. Sin cambio de schema; el score cambia semántica en un componente (fallback proxy, abajo) documentado en TECHNICAL_SPEC §4.2. Suite: 1241 unit + 17 integration.**
+
+**1) Pestañas fusionadas.**
+- `RecommendationsSection` eliminada (`ui/sections.py` + notebook en `main_window`); `CurrentStatusSection` absorbe veredicto/score/responsable/explicación + **headline** (antes invisible en UI), duración, anomalías de probes y hop culpable real del run vía `_format_traceroute_anomalies` (salto vs hop anterior que respondió; reemplaza la rama muerta). De paso, `update_state` tolera `recommendation=None` (ruta `_apply_error`).
+- `format_anomalies_text` de `monitoring/aggregator.py` quedó sin callers tras la fusión: eliminada con sus 9 tests (vulture la cazó; Regla 9.5: borrar, no whitelistar). La visibilidad de anomalías de ruta queda cubierta por el culpable del traceroute del run.
+
+**2) Export Markdown rediseñado (`export/markdown_renderer.py`).**
+- Firma con contexto opcional keyword-only (`baselines`, `time_slot_baselines`, `burst_stats/burst_baseline`, `score_breakdown`) desde los caches `last_*` del caso de uso, snapshotados en `MainWindow._apply_run` junto al run. Sin contexto (reportes periódicos sobre runs viejos) las secciones históricas se omiten.
+- Estructura: header con nota de alcance → Resumen ejecutivo (veredicto humano, headline, responsable, estado del game server, peor evidencia) → Veredicto (solo explicación numerada) → Desglose del score → Probes por provider/familia → Comparación con histórico (actual vs baseline±σ, n, período, anómalo > avg+2σ) → Baseline por franja (R3) → Burst (R4) → Traceroutes como forma de ruta (RTT/Δ por hop, culpable marcado, sin IP/hostname) → DNS agregado (conteos/tiempos) → Interfaz sin identificadores (tipo, default route, señal) → Game server sin dirección (protocolo/precisión/región/proceso) → Glosario mínimo.
+- **Privacidad por diseño:** el renderer ya no lee `target_ip`, IPs/hostnames de hops, `resolved_ip`/hostname/error de DNS, SSID, nombre de interfaz, IP/puerto/`detected_via` del game server (tests de ausencia en `TestRender*` + smoke del archivo escrito).
+- Desglose de score: VO nuevo `models/network_score.py` (`NetworkScoreComponent` con `detail` de fuente + `NetworkScoreBreakdown` que valida que el total derive de los componentes) + `analysis.score.compute_network_score_breakdown` (refactor de `compute_network_score`, total idéntico pre-fallback) + cache `last_score_breakdown` en `RunFullDiagnostics` (Etapa 6, mismo patrón que `last_baselines`).
+
+**3) Fixes por feedback del amigo (4/4 verificados en código).**
+- **Fallback Riot pre-partida:** sin medición usable de `riot_game_server`, el componente 35% usa `riot_international` efectivo (IPv4 preferido) contra su baseline — mismo criterio que Regla 5; CDN nunca proxy. Antes el 35% se redistribuía siempre en pre-partida e inflaba los demás (p. ej. Internet health al 23.1%). La fuente queda en `detail` y se imprime en el desglose. Los scores viejos persistidos no se recalculan: no comparables 1:1 con los nuevos pre-partida.
+- **Franja con n=0:** el global sin muestras ahora imprime `—`, no `0.0 ms` (ausente ≠ 0 también en el global de la franja).
+- **Signo en deltas:** formato `:+.1f` en export (culpable ×2, mayor cambio, Δ por hop) y en Current Status; nada de `+-4.0`. "Salto máximo" → "Mayor cambio de RTT…" (correcto si el mayor delta es negativo).
+- **Dedup Resumen/Veredicto:** veredicto/score/headline/responsable viven solo en Resumen.
+
+**4) Verificación (PROTOCOLO_SALIDA pasos 1, 2 y 4).**
+- Tests de regresión nuevos: fallback/prioridad/sin-medición en `test_analysis.py` (+ breakdown), privacidad + contexto histórico + burst + desglose + signo + franja n=0 + dedup en `test_export_markdown.py`, fusión y ausencia de IPs en el archivo escrito en `test_main_window_smoke.py`. `pytest tests/ -q`: **1241 passed, 17 deselected**. `pytest tests/ -m integration -q`: **17 passed** (~97 s; se tocó agregación de monitoreo y el orquestador). `ruff check .` + `black --check .` limpios (246 archivos); `vulture` (config del repo) limpio.
+- **Flujo real (paso 4):** el usuario confirmó la fusión en la app ("ya no tengo la pestaña de recommendations y está mucho mejor") y un amigo analizó un `.md` real exportado por la app (fuente de los 4 fixes). Render sintético de sanity check generado en sesión (sin valores sensibles, verificado por substring). Pendiente de validación: re-exportar un run real tras los fixes y rechequeo del amigo.
+- Higiene de repo al cierre: stamp tracked `graphify-out/cache/last_query_stamp` restaurado con `git restore`; staging solo por paths explícitos (nunca `git add -A`); `config.toml` sigue ignorado y no trackeado.
+
+**Rotación (PROTOCOLO_SALIDA):** sesión R5 (2026-12-09) comprimida a 1 línea en HISTORIAL y su detalle verbatim pasó a `session_log_archive.md` (+7058 bytes, delta + substrings verificados sin pérdida). Reglas de Oro nuevas en `lessons_learned.md` (EXP.1 privacidad en superficies compartibles; SCORE.1 fallback proxy consistente con las reglas). `INDEX.md`/`roadmap.md`/`tech_stack.md` actualizados en este cierre; `observations.md` sin cambios. Ediciones de `.agent/memory/*` solo con `edit`/`write`, sin PowerShell.
+
+**Pendiente:** Fase 16 (correlación con recursos locales, overlay, predicción pre-partida). Validar en vivo el export post-fixes (run real + rechequeo del amigo). Commits + push a `origin/main` al cierre de esta sesión (feat + docs(memoria), formato habitual).
+
